@@ -153,7 +153,7 @@ function meshParts(folderAbs, files) {
   return names;
 }
 
-/** Vertex bounds centre of a part's lowest-index .dae, or null. */
+/** Vertex bounds centre of a part's lowest-index .dae (with .min / .max), or null. */
 function meshCenter(folderAbs, partName) {
   let file;
   try {
@@ -175,7 +175,9 @@ function meshCenter(folderAbs, partName) {
       }
     }
   }
-  return Number.isFinite(min[0]) ? [0, 1, 2].map(a => (min[a] + max[a]) / 2) : null;
+  if (!Number.isFinite(min[0])) return null;
+  const center = [0, 1, 2].map(a => (min[a] + max[a]) / 2);
+  return Object.assign(center, { min, max });
 }
 
 function toEntry(pos, quat) {
@@ -278,12 +280,36 @@ for (const bucket of Object.values(table)) {
           // The XML box centre is already in component axes (turned by the connection's own and
           // its parents' rotations), measured from the part's placed position: no rotation applies.
           // <size_raw> is the mesh's own box; <size> may be padded, so size_raw is used when present.
+          // Newer exports (e.g. dockarea_par_l_expeditionary_01, the Split storages and habitats)
+          // give the centre in the part's own axes instead, so it is also turned by the connection;
+          // the part passes if its mesh lands on the box in either frame.
           const xmlCenter = (conn.sizeRaw || conn.size).center;
-          const xmlWorld = xmlCenter.map((v, i) => v + w.pos[i]);
-          const expected = [-xmlWorld[0], xmlWorld[1], xmlWorld[2]];
-          const err = Math.hypot(...placed.map((v, i) => v - expected[i]));
+          const err = Math.min(...[xmlCenter, qRotate(w.quat, xmlCenter)].map(c0 => {
+            const xmlWorld = c0.map((v, i) => v + w.pos[i]);
+            const expected = [-xmlWorld[0], xmlWorld[1], xmlWorld[2]];
+            return Math.hypot(...placed.map((v, i) => v - expected[i]));
+          }));
+          // Many XML boxes are larger than the mesh on some sides (an animated part's box covers its
+          // travel; the Split storage details' boxes reach past their lod0 mesh): the part also
+          // passes if its placed mesh lies inside the box.
+          const corners = [];
+          for (const x of [c.min[0], c.max[0]]) for (const y of [c.min[1], c.max[1]]) for (const z of [c.min[2], c.max[2]]) {
+            corners.push(qRotate(quat, [x, y, z]).map((v, i) => v + pos[i] + groupShift[i]));
+          }
+          const turned = [0, 1, 2].map(a => {
+            let m = 0;
+            for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+              m = Math.max(m, Math.abs(qRotate(w.quat, [sx * conn.size.max[0], sy * conn.size.max[1], sz * conn.size.max[2]])[a]));
+            }
+            return m;
+          });
+          const inside = [[xmlCenter, conn.size.max], [xmlCenter, turned], [qRotate(w.quat, xmlCenter), turned]].some(([c0, ext]) => {
+            const mid = c0.map((v, i) => v + w.pos[i]);
+            const box = [-mid[0], mid[1], mid[2]];
+            return corners.every(p => p.every((v, a) => Math.abs(v - box[a]) <= ext[a] + 1));
+          });
           const tol = Math.max(1, Math.max(...conn.size.max) * 0.02);
-          if (err <= tol) report.checkOk++;
+          if (err <= tol || inside) report.checkOk++;
           else report.checkFail.push(`${key}/${partName}: off by ${err.toFixed(1)} m (part size ${Math.max(...conn.size.max).toFixed(0)} m)`);
         }
       }

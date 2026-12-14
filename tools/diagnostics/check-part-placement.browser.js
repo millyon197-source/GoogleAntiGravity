@@ -6,15 +6,16 @@
  *   await checkModuleParts(window.viewer, window.viewer.modulesGroup.children[0]);
  *
  * For each part, the expected centre is the XML connection's position (composed through its
- * parent chain) plus the part's box centre (<size_raw>, else <size>), which the XML already gives
- * in component axes. The drawn centre is the part's mesh box in the module's local frame. Both are
+ * parent chain) plus the part's box centre (<size_raw>, else <size>), which the XML gives
+ * in component axes or, in newer exports, in the part's own axes; the closer of the two counts.
+ * The drawn centre is the part's mesh box in the module's local frame. Both are
  * compared relative to a reference part (part_main, else the first part both sides have), so a
  * module-wide shift does not count; `abs` compares against the module origin instead (X mirrored).
  *
  * @param {object} viewer the StationViewer
  * @param {object} mod a loaded module group (viewer.modulesGroup child)
  * @param {{ parts?: string[], ref?: string }} [options] only these parts; the reference part
- * @returns {Promise<{ key: string, ref: string, rows: Array<{ name: string, off: number|null, abs: number|null }> }|{ error: string }>}
+ * @returns {Promise<{ key: string, ref: string, rows: Array<{ name: string, off: number|null, abs: number|null, inside: boolean|null }> }|{ error: string }>}
  */
 export async function checkModuleParts(viewer, mod, { parts = null, ref = 'part_main' } = {}) {
   const e = viewer.resolveModuleAssetEntry(mod.userData.macro);
@@ -31,7 +32,9 @@ export async function checkModuleParts(viewer, mod, { parts = null, ref = 'part_
     const p = off.match(/<position\b[^>]*>/)?.[0];
     const q = off.match(/<quaternion\b[^>]*>/)?.[0];
     const center = (body.match(/<size_raw>[\s\S]*?<center\b[^>]*>/) || body.match(/<size>[\s\S]*?<center\b[^>]*>/))?.[0].match(/<center\b[^>]*>/)?.[0];
+    const max = body.match(/<size>[\s\S]*?<max\b[^>]*>/)?.[0].match(/<max\b[^>]*>/)?.[0];
     conns.push({
+      max: max ? xyz(max) : null,
       parent: attr(head, 'parent'),
       pos: p ? xyz(p) : [0, 0, 0],
       quat: q ? xyz(q, ['qx', 'qy', 'qz', 'qw']) : [0, 0, 0, 1],
@@ -51,15 +54,20 @@ export async function checkModuleParts(viewer, mod, { parts = null, ref = 'part_
     const pw = world(pc, seen);
     return { pos: pw.pos.clone().add(new V(...c.pos).applyQuaternion(pw.quat)), quat: pw.quat.clone().multiply(new Q(...c.quat)) };
   };
-  const expected = (name) => {
+  // The box centre in component axes, and the same centre read in the part's own axes (turned by
+  // the connection), which newer exports such as dockarea_par_l_expeditionary_01 use
+  const expectedFrames = (name) => {
     const c = byPart.get(name);
-    return c?.center ? world(c).pos.clone().add(new V(...c.center)) : null;
+    if (!c?.center) return null;
+    const w = world(c);
+    return [w.pos.clone().add(new V(...c.center)), w.pos.clone().add(new V(...c.center).applyQuaternion(w.quat))];
   };
+  const expected = (name) => expectedFrames(name)?.[0] || null;
 
   mod.updateMatrixWorld(true);
   const inv = mod.matrixWorld.clone().invert();
   const Box = viewer.getModuleWorldBoundingBox(mod).constructor;
-  const drawn = (name) => {
+  const drawnBox = (name) => {
     let obj = null;
     mod.traverse(o => { if (!obj && o.userData?.partName?.toLowerCase() === name) obj = o; });
     if (!obj) return null;
@@ -74,9 +82,31 @@ export async function checkModuleParts(viewer, mod, { parts = null, ref = 'part_
       o.children.forEach(visit);
     };
     visit(obj);
-    return b.isEmpty() ? null : b.getCenter(new V());
+    return b.isEmpty() ? null : b;
   };
+  const drawn = (name) => drawnBox(name)?.getCenter(new V()) || null;
   const mirror = (p) => new V(-p.x, p.y, p.z);
+  // Many XML boxes are larger than the mesh on some sides (an animated part's box covers its
+  // travel; the Split storage details' boxes reach past their mesh): `inside` says the drawn part
+  // lies within its XML box (1 m slack), with the box extents as given or turned by the connection.
+  const inside = (name) => {
+    const b = drawnBox(name);
+    const c = byPart.get(name);
+    const xs = expectedFrames(name);
+    if (!b || !xs || !c?.max) return null;
+    const w = world(c);
+    const turned = [0, 1, 2].map(a => {
+      let m = 0;
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+        m = Math.max(m, Math.abs(new V(sx * c.max[0], sy * c.max[1], sz * c.max[2]).applyQuaternion(w.quat).getComponent(a)));
+      }
+      return m;
+    });
+    return [[xs[0], c.max], [xs[0], turned], [xs[1], turned]].some(([x, ext]) => {
+      const mid = mirror(x);
+      return [0, 1, 2].every(a => b.min.getComponent(a) >= mid.getComponent(a) - ext[a] - 1 && b.max.getComponent(a) <= mid.getComponent(a) + ext[a] + 1);
+    });
+  };
 
   let refName = ref;
   if (!drawn(refName) || !expected(refName)) {
@@ -88,11 +118,13 @@ export async function checkModuleParts(viewer, mod, { parts = null, ref = 'part_
   const rows = [];
   for (const name of (parts || [...byPart.keys()])) {
     const a = drawn(name);
-    const x = expected(name);
+    const xs = expectedFrames(name);
+    const best = (f) => (a && xs ? +Math.min(...xs.map(f)).toFixed(1) : null);
     rows.push({
       name,
-      off: a && x ? +a.clone().sub(refDrawn).distanceTo(mirror(x.clone().sub(refExpected))).toFixed(1) : null,
-      abs: a && x ? +a.distanceTo(mirror(x)).toFixed(1) : null
+      off: best(x => a.clone().sub(refDrawn).distanceTo(mirror(x.clone().sub(refExpected)))),
+      abs: best(x => a.distanceTo(mirror(x))),
+      inside: inside(name)
     });
   }
   return { key: e.baseName, ref: refName, rows };
