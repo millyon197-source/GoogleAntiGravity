@@ -15,7 +15,7 @@ Interactive Three.js + Vite web app for loading and inspecting **X4: Foundations
 ## Requirements
 
 1. **Node.js 18+** (recommended current LTS).
-2. **Unpacked X4 assets** available in paths referenced by `dae_hash_table.json`.
+2. **Converted X4 game assets** in an `assets1/` folder at the project root. They come from your own copy of the game; see the [Game Asset Setup Guide](docs/ASSET_SETUP.md). Without them, plans still load but modules are drawn as placeholder shapes.
 
 ## Local development
 
@@ -38,7 +38,7 @@ npm run preview
 - `npm run dev` - start Vite dev server
 - `npm run build` - create optimized production build in `dist/` with chunk splitting
 - `npm run preview` - preview built app locally
-- `npm test` - run automated test suite across all 99 test suites
+- `npm test` - run the automated tests (123 test suites in `tests/`; `npm test -- <text>` runs only the suites whose file name contains `<text>`)
 - `npm run sync:dlc-components` - sync and update DLC component definitions
 - `npm run generate:macro-refs` - rebuild macro to component reference tables
 - `npm run generate:scene-cache` - generate precomputed binary scene cache files
@@ -136,8 +136,9 @@ GoogleAntiGravity/
 ├── package-lock.json             # Dependency lockfile
 ├── vite.config.js                # Vite server configuration & manual chunk code-splitting
 ├── README.md                     # Primary application guide & documentation
-├── README1.md                    # Legacy converter notes & alternate workflow documentation
-├── Installation.md               # Environment setup & game asset extraction guide
+├── README1.md                    # Original project notes
+├── Installation.md               # Node.js / Vite environment setup
+├── walkthrough.md                # Log of the original asset conversion run
 ├── dae_hash_table.json           # Collada mesh hash index mapping macro names to 3D assets
 ├── packages/                     # Monorepo Clean Architecture domain & adapter packages
 │   ├── domain/                   # Pure entities, spatial math, value objects (zero deps)
@@ -160,11 +161,12 @@ GoogleAntiGravity/
 │   ├── generate-scene-cache.js   # Precomputed binary scene cache generator
 │   └── sync-dlc-components.js    # Game DLC component synchronization
 ├── assets/                       # Extracted loose game assets, textures & binary meshes
-├── docs/                         # Technical specifications (e.g. X4 construction plan blueprint spec)
-└── tests/                        # Automated test suite (99 test suites)
+├── docs/                         # ASSET_SETUP.md (game asset pipeline) and the construction plan blueprint spec
+└── tests/                        # Automated test suite (123 test suites)
     └── run-all.js                # Test runner script
 ```
 
 ## Notes
 
-- `README1.md` documents an older/alternate converter workflow and is not the primary app guide for this repository.
+- Game asset extraction and conversion (XRCatTool, XRConvertersMain, `.xmf` to `.dae`, folder layout) is documented in one place: [docs/ASSET_SETUP.md](docs/ASSET_SETUP.md).
+- `README1.md` holds the original project notes, and `walkthrough.md` is a log of the first conversion run. Neither is a setup guide.

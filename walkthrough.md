@@ -1,5 +1,8 @@
 # Walkthrough - Batch conversion and recursive copy of assets
 
+> [!NOTE]
+> This is a historical log of the first conversion run, not setup instructions. To set up the game assets, follow the [Game Asset Setup Guide](docs/ASSET_SETUP.md).
+
 I have completed the batch conversion of `.xmf` geometry files to `.dae` format and copied them under the new `assets1` directory while maintaining the original directory structure.
 
 ## Actions Taken
