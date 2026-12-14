@@ -9,7 +9,15 @@ console.log('[*] Testing chained part offsets against the component XML...');
 
 const report = execFileSync(process.execPath, ['tools/generate-component-offsets.js', '--verbose'], { encoding: 'utf8' });
 
-for (const key of ['prod_par_majasnails', 'prod_gen_refinedmetals']) {
+// Also: prod_gen_hullparts' arm 8 and robots 4-6 chains ignored their roots' 180 degree turn;
+// radar_arg_dish_01's antenna was moved to a sub-element's position (its children with it); the
+// small docking bays' floor group was lifted 15 m and the medium bays' light cones moved ~98 m.
+const KEYS = [
+  'prod_par_majasnails', 'prod_gen_refinedmetals', 'prod_gen_hullparts', 'radar_arg_dish_01',
+  'dockingbay_arg_s_01', 'dockingbay_arg_s_01_lowtech', 'dockingbay_arg_s_01_hightech',
+  'dockingbay_arg_m_01', 'dockingbay_arg_m_01_lowtech', 'dockingbay_arg_m_01_hightech'
+];
+for (const key of KEYS) {
   const differing = report.split('\n').filter(l => l.startsWith(`  ~ ${key}/`));
   assert.strictEqual(differing.length, 0, `${key} entries differ from the XML:\n${differing.join('\n')}`);
   console.log(`  ✓ [PASS] ${key}: every part matches the XML`);

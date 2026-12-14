@@ -207,6 +207,9 @@ const partMainOffsets = JSON.parse(fs.readFileSync(PART_MAIN_PATH, 'utf8'));
 const table = JSON.parse(fs.readFileSync(HASH_TABLE_PATH, 'utf8'));
 
 const generated = {};
+// Drawn parts the XML places exactly at the group origin: they need no entry, so a table entry
+// that moves them is compared too (e.g. dockingbay_arg_s_01's anim_floor, hand-lifted 15 m)
+const atOrigin = {};
 const partParents = {};
 const report = { components: 0, noXml: [], unresolvedParents: [], rotatedPartMain: [], partMainMismatch: [], checkOk: 0, checkFail: [] };
 const comparison = { agree: 0, disagree: [], missingInTable: 0, pivotFixes: [], missing: [], disagreeFixes: [] };
@@ -275,7 +278,10 @@ for (const bucket of Object.values(table)) {
       const origin = pivot ? qRotate(w.quat, pivot).map((v, i) => v + w.pos[i]) : w.pos;
       const pos = [-origin[0], origin[1], origin[2]].map((v, i) => v - groupShift[i]);
       const quat = [w.quat[0], -w.quat[1], -w.quat[2], w.quat[3]];
-      if (pos.every(v => Math.abs(v) < EPS) && isIdentityQ(quat)) continue;
+      if (pos.every(v => Math.abs(v) < EPS) && isIdentityQ(quat)) {
+        (atOrigin[key] ||= new Set()).add(partName);
+        continue;
+      }
       parts[partName] = toEntry(pos, quat);
 
       // Placed mesh centre must land where the XML puts the part's bounding-box centre
@@ -344,6 +350,17 @@ for (const [key, parts] of Object.entries(generated)) {
     }
   }
 }
+for (const [key, parts] of Object.entries(atOrigin)) {
+  if (!offsets[key]) continue;
+  for (const partName of parts) {
+    const existing = offsets[key][partName];
+    if (!existing) continue;
+    if (sameEntry(existing, [0, 0, 0])) { comparison.agree++; continue; }
+    comparison.disagree.push(`${key}/${partName}: table ${JSON.stringify(existing)} vs generated origin (no entry)`);
+    // null: the fix removes the entry
+    if (FIX_DISAGREEING.has(key) && !KEEP.has(`${key}/${partName}`)) comparison.disagreeFixes.push([key, partName, null]);
+  }
+}
 
 const newKeys = Object.keys(generated).filter(k => !offsets[k]).sort();
 const newParts = newKeys.reduce((n, k) => n + Object.keys(generated[k]).length, 0);
@@ -380,7 +397,10 @@ for (const k of REGENERATE) {
 if (FIX_DISAGREEING.size) comparison.disagreeFixes.forEach(([k, p]) => console.log(`  f ${k}/${p}`));
 if (WRITE || FIX_PIVOTS || ADD_MISSING || REGENERATE.size || FIX_DISAGREEING.size) {
   const merged = { ...offsets };
-  for (const [k, p, gen] of comparison.disagreeFixes) merged[k] = { ...merged[k], [p]: gen };
+  for (const [k, p, gen] of comparison.disagreeFixes) {
+    merged[k] = { ...merged[k], [p]: gen };
+    if (gen === null) delete merged[k][p];
+  }
   if (WRITE) for (const k of newKeys) merged[k] = generated[k];
   if (FIX_PIVOTS) for (const [k, p, gen] of comparison.pivotFixes) merged[k] = { ...merged[k], [p]: gen };
   if (ADD_MISSING) for (const [k, p, gen] of comparison.missing) merged[k] = { ...merged[k], [p]: gen };
