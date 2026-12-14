@@ -81,7 +81,7 @@ npm install
 
 #### What is installed:
 - **`vite`** (`^8.1.3` / `^8.2.1`): Blazing fast development server with instant Hot Module Replacement (HMR) and optimized Rollup production bundling.
-- **`three`** (`^0.160.0`): Three.js 3D WebGL rendering engine used to load and render station meshes, materials, lighting, cameras, bounding boxes, and raycasting interactions.
+- **`three`** (`^0.187.0`): Three.js 3D WebGL rendering engine used to load and render station meshes, materials, lighting, cameras, bounding boxes, and raycasting interactions.
 - **`tsx`** (`^4.23.1`): Ultra-fast TypeScript & ESM execution tool for running offline Node.js scripts and tests without manual transpilation.
 
 ---
@@ -141,40 +141,13 @@ python --version
 
 ---
 
-### 3.2: Egosoft X4 Modding Tools
+### 3.2: Extracting and Converting the Game Assets
 
-To extract and convert native Egosoft `.cat`/`.dat` game archives and `.xmf` geometry files into standard `.dae` (Collada) or binary meshes:
-
-1. **XRCatTool (`XRCatTool.exe`)**:
-   - Available via Steam under **Library > Tools > X4: Foundations - Modding Tools**, or from the official Egosoft forums.
-   - Used to unpack `.cat`/`.dat` archives into loose files.
-2. **XR Converters (`XRConvertersMain.exe`)**:
-   - Converts native Egosoft binary `.xmf` meshes into standard `.dae` Collada meshes.
-   - Typically placed under `XRConverters-v0.2.1/XRConvertersMain.exe` in the game directory or project path.
-
-#### Unpacking Structure Assets Command Example:
-```powershell
-# Extracting game catalog files into loose assets
-XRCatTool.exe -in "C:\SteamLibrary\steamapps\common\X4 Foundations\01.cat" -out "D:\Ai\X4\GoogleAntiGravity\assets"
-```
+Unpacking the game archives with **XRCatTool**, converting `.xmf` meshes to `.dae` with **XRConvertersMain**, building the mesh index and binary caches, and the `assets/` / `assets1/` folder layout are all covered step by step in the **[Game Asset Setup Guide](docs/ASSET_SETUP.md)**.
 
 ---
 
-### 3.3: Running the Structure Converter Scripts
-
-Once loose assets and converter executables are in place, the included scripts automate batch conversion:
-
-```powershell
-# Test converter detection
-python xmf_converter.py --help
-
-# Batch convert structure meshes to Collada (.dae)
-python convert_structures.py --src-dir "assets/assets/structures" --dest-dir "assets1/structures"
-```
-
----
-
-### 3.4: Blender & Collada Importer (Optional / Modding)
+### 3.3: Blender & Collada Importer (Optional / Modding)
 
 If you wish to view, modify, or debug `.dae` and `.xmf` meshes directly in 3D modeling software:
 - **Blender**: Version 3.6 LTS or 4.x ([https://www.blender.org/](https://www.blender.org/)).
@@ -201,7 +174,7 @@ npm run dev
 npm run build
 
 # --- 5. Run Offline Node Tests ---
-npm test # or node test_planar_paranid.js
+npm test # or: npm test -- planar_paranid  (runs only matching suites)
 ```
 
 ---
@@ -219,7 +192,5 @@ npx vite --port 8080
   - In Chrome/Edge: Settings > System > *Use graphics acceleration when available* (Toggle ON and relaunch).
 - Verify WebGL 2.0 support by visiting: [https://get.webgl.org/webgl2/](https://get.webgl.org/webgl2/).
 
-### Issue: `dae_hash_table.json not found` or mesh 404 errors
-- The visualizer maps macro mesh lookups via `dae_hash_table.json`.
-- Ensure `dae_hash_table.json` exists in the project root.
-- If assets were placed in a custom folder, update the path mapping or run `audit_lod_entries.js`.
+### Issue: `dae_hash_table.json not found`, mesh 404 errors, or "X4 game assets not found"
+- The game assets are missing or incomplete. See the troubleshooting section of the [Game Asset Setup Guide](docs/ASSET_SETUP.md#6-troubleshooting).

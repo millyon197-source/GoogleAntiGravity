@@ -8,10 +8,10 @@ This repository includes an implementation of a Node.js, Three.js browser based 
 ## Prerequisites
 
 1. **Python 3**: Make sure Python 3.x is installed and in your environment path.
-2. **Loose Assets**: You must have unpacked the game assets into a loose folder (e.g. using `XRCatTool` or Steam Tools) retaining the `assets/` subfolder structure.
+2. **Game assets**: The models and textures come from your own copy of X4: Foundations. Extraction and conversion are covered in the [Game Asset Setup Guide](docs/ASSET_SETUP.md).
 
 ## Usage
 
 Once the required packages are installed and verified, from the project directory run "npm run build" followed by "npm run dev"
 
-The codebase when running will load a browser path of "localhost:300[0-4]".
+The codebase when running will load a browser path printed by Vite (typically "localhost:5173"). See [Installation.md](Installation.md) for the full environment setup.
