@@ -29,6 +29,9 @@
  *                                                      part hangs off which (the loader attaches it so it follows)
  *   node tools/generate-component-offsets.js --regenerate=comp,...
  *                                                      replace these components' entries with the generated ones
+ *   node tools/generate-component-offsets.js --fix-disagreeing=comp,... [--keep=comp/part,...]
+ *                                                      rewrite only these components' parts that differ from the
+ *                                                      generated ones; other entries (e.g. con_turret_*) are kept
  *   node tools/generate-component-offsets.js --add-missing [--keep=comp/part,...]
  *                                                      also add parts of existing components that the XML places
  *                                                      off the origin but the table has no entry for (drawn at 0)
@@ -57,6 +60,9 @@ const HASH_TABLE_PATH = path.join(root, 'dae_hash_table.json');
 // ones (e.g. hand-made entries written relative to a parent part, from before the loader attached
 // child parts by component-part-parents.json)
 const REGENERATE = new Set((process.argv.find(a => a.startsWith('--regenerate=')) || '--regenerate=').slice(13).split(',').filter(Boolean));
+// --fix-disagreeing=comp,...: rewrite just the parts of these components whose entries disagree
+// with the XML (e.g. prod_par_majasnails' algae chains, stored relative to their parent segment)
+const FIX_DISAGREEING = new Set((process.argv.find(a => a.startsWith('--fix-disagreeing=')) || '--fix-disagreeing=').slice(18).split(',').filter(Boolean));
 
 const EPS = 1e-4;
 
@@ -203,7 +209,7 @@ const table = JSON.parse(fs.readFileSync(HASH_TABLE_PATH, 'utf8'));
 const generated = {};
 const partParents = {};
 const report = { components: 0, noXml: [], unresolvedParents: [], rotatedPartMain: [], partMainMismatch: [], checkOk: 0, checkFail: [] };
-const comparison = { agree: 0, disagree: [], missingInTable: 0, pivotFixes: [], missing: [] };
+const comparison = { agree: 0, disagree: [], missingInTable: 0, pivotFixes: [], missing: [], disagreeFixes: [] };
 
 for (const bucket of Object.values(table)) {
   for (const entry of bucket) {
@@ -333,6 +339,7 @@ for (const [key, parts] of Object.entries(generated)) {
     if (sameEntry(existing, gen)) comparison.agree++;
     else {
       comparison.disagree.push(`${key}/${partName}: table ${JSON.stringify(existing)} vs generated ${JSON.stringify(gen)}`);
+      if (FIX_DISAGREEING.has(key) && !KEEP.has(`${key}/${partName}`)) comparison.disagreeFixes.push([key, partName, gen]);
       if (pivotParts.has(`${key}/${partName}`) && !KEEP.has(`${key}/${partName}`)) comparison.pivotFixes.push([key, partName, gen]);
     }
   }
@@ -370,8 +377,10 @@ for (const k of REGENERATE) {
   const changed = [...new Set([...Object.keys(old), ...Object.keys(gen)])].filter(p => !(old[p] && gen[p] && sameEntry(old[p], gen[p])));
   console.log(`Regenerate ${k}: ${Object.keys(old).length} entries -> ${Object.keys(gen).length}; ${changed.length} differ${changed.length ? ` (${changed.slice(0, 12).join(', ')}${changed.length > 12 ? ', ...' : ''})` : ''}`);
 }
-if (WRITE || FIX_PIVOTS || ADD_MISSING || REGENERATE.size) {
+if (FIX_DISAGREEING.size) comparison.disagreeFixes.forEach(([k, p]) => console.log(`  f ${k}/${p}`));
+if (WRITE || FIX_PIVOTS || ADD_MISSING || REGENERATE.size || FIX_DISAGREEING.size) {
   const merged = { ...offsets };
+  for (const [k, p, gen] of comparison.disagreeFixes) merged[k] = { ...merged[k], [p]: gen };
   if (WRITE) for (const k of newKeys) merged[k] = generated[k];
   if (FIX_PIVOTS) for (const [k, p, gen] of comparison.pivotFixes) merged[k] = { ...merged[k], [p]: gen };
   if (ADD_MISSING) for (const [k, p, gen] of comparison.missing) merged[k] = { ...merged[k], [p]: gen };
@@ -383,6 +392,7 @@ if (WRITE || FIX_PIVOTS || ADD_MISSING || REGENERATE.size) {
   if (WRITE) console.log(`Wrote ${newKeys.length} new components to ${path.relative(root, OFFSETS_PATH)}`);
   if (FIX_PIVOTS) console.log(`Rewrote ${comparison.pivotFixes.length} existing pivot parts in ${path.relative(root, OFFSETS_PATH)}`);
   if (ADD_MISSING) console.log(`Added ${comparison.missing.length} missing parts to ${path.relative(root, OFFSETS_PATH)}`);
+  if (FIX_DISAGREEING.size) console.log(`Rewrote ${comparison.disagreeFixes.length} disagreeing parts in ${path.relative(root, OFFSETS_PATH)}`);
 }
 const parentLinks = Object.values(partParents).reduce((n, m) => n + Object.keys(m).length, 0);
 console.log(`Part parents: ${parentLinks} parts in ${Object.keys(partParents).length} components hang off another drawn part`);
