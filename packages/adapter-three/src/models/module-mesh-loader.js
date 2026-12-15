@@ -505,6 +505,12 @@ export async function loadModuleMesh(host, mod, { partMainOffsets = {}, componen
             if (off.quaternion) {
               scene.quaternion.set(off.quaternion[0], off.quaternion[1], off.quaternion[2], off.quaternion[3]);
             }
+            // A converted mesh can come out reflected against the game's (e.g. the wire lights of
+            // landmarks_kha_hive_02): scale [-1, -1, -1] reflects it back about its own origin.
+            // three.js flips the face winding itself for a negative determinant.
+            if (off.scale) {
+              scene.scale.set(off.scale[0], off.scale[1], off.scale[2]);
+            }
           }
         }
         await host.applyTexturesToMeshGroup(scene, url, mod?.index);

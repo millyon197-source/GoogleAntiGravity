@@ -36,6 +36,7 @@
  *                                                      also add parts of existing components that the XML places
  *                                                      off the origin but the table has no entry for (drawn at 0)
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -159,6 +160,22 @@ function meshParts(folderAbs, files) {
   return names;
 }
 
+/** A pivot from another part of the component whose lod0 .xmf is byte-identical to this part's, or null. */
+function borrowedPivot(folderAbs, partName, conns, meshSet) {
+  const hash = (name) => {
+    try { return crypto.createHash('sha1').update(fs.readFileSync(path.join(folderAbs, `${name}-lod0.xmf`))).digest('hex'); }
+    catch { return null; }
+  };
+  const own = hash(partName);
+  if (!own) return null;
+  for (const c of conns.values()) {
+    for (const [other, pv] of c.pivots || []) {
+      if (other !== partName && meshSet.has(other) && hash(other) === own) return pv;
+    }
+  }
+  return null;
+}
+
 /** Vertex bounds centre of a part's lowest-index .dae (with .min / .max), or null. */
 function meshCenter(folderAbs, partName) {
   let file;
@@ -183,7 +200,7 @@ function meshCenter(folderAbs, partName) {
   }
   if (!Number.isFinite(min[0])) return null;
   const center = [0, 1, 2].map(a => (min[a] + max[a]) / 2);
-  return Object.assign(center, { min, max });
+  return Object.assign(center, { min, max, half: [0, 1, 2].map(a => (max[a] - min[a]) / 2) });
 }
 
 function toEntry(pos, quat) {
@@ -211,7 +228,7 @@ const generated = {};
 // that moves them is compared too (e.g. dockingbay_arg_s_01's anim_floor, hand-lifted 15 m)
 const atOrigin = {};
 const partParents = {};
-const report = { components: 0, noXml: [], unresolvedParents: [], rotatedPartMain: [], partMainMismatch: [], checkOk: 0, checkFail: [] };
+const report = { components: 0, noXml: [], unresolvedParents: [], rotatedPartMain: [], partMainMismatch: [], checkOk: 0, checkFail: [], checkReflected: [] };
 const comparison = { agree: 0, disagree: [], missingInTable: 0, pivotFixes: [], missing: [], disagreeFixes: [] };
 
 for (const bucket of Object.values(table)) {
@@ -273,7 +290,11 @@ for (const bucket of Object.values(table)) {
       const w = worldTransform(conn, byPart, conns);
       if (w.unresolved) report.unresolvedParents.push(`${key}/${partName} (parent ${conn.parent})`);
       // The mesh's origin: the connection's position plus the part's pivot, if any
-      const pivot = conn.pivots?.get(partName);
+      // A part whose XML lost its pivot borrows it from a part of the same component built from the
+      // byte-identical mesh: torus_maze's detail_s_wall_01_curve_01 shares its lod0 .xmf with
+      // wall_element_01_curve_detail003, whose pivot (-286, 0, -235) puts it on its wall like the other
+      // curve details; without it the detail floats 185 m off and 370 m off its own XML box.
+      const pivot = conn.pivots?.get(partName) || borrowedPivot(folderAbs, partName, conns, meshSet);
       if (pivot) pivotParts.add(`${key}/${partName}`);
       const origin = pivot ? qRotate(w.quat, pivot).map((v, i) => v + w.pos[i]) : w.pos;
       const pos = [-origin[0], origin[1], origin[2]].map((v, i) => v - groupShift[i]);
@@ -324,7 +345,15 @@ for (const bucket of Object.values(table)) {
             return corners.every(p => p.every((v, a) => Math.abs(v - box[a]) <= ext[a] + 1));
           });
           const tol = Math.max(1, Math.max(...conn.size.max) * 0.02);
+          // A mesh converted reflected about its origin (landmarks_kha_hive_02's wire lights): its box
+          // centre, in game axes, is the XML box centre negated on every axis, at the same size. No
+          // turn can undo that; the entry needs "scale": [-1, -1, -1] (object form).
+          const meshGame = [-c[0], c[1], c[2]];
+          const reflected = Math.hypot(...meshGame.map((v, i) => v + xmlCenter[i])) <= tol &&
+            Math.hypot(...meshGame.map((v, i) => v - xmlCenter[i])) > tol &&
+            c.half.every((h, a) => Math.abs(h - conn.size.max[a]) <= Math.max(1, h * 0.02));
           if (err <= tol || inside) report.checkOk++;
+          else if (reflected) report.checkReflected.push(`${key}/${partName}`);
           else report.checkFail.push(`${key}/${partName}: off by ${err.toFixed(1)} m (part size ${Math.max(...conn.size.max).toFixed(0)} m)`);
         }
       }
@@ -376,6 +405,10 @@ console.log(`New components: ${newKeys.length} (${newParts} parts)`);
 if (CHECK) {
   console.log(`Mesh check: ${report.checkOk} parts land on their XML bounds, ${report.checkFail.length} do not`);
   report.checkFail.slice(0, VERBOSE ? Infinity : 25).forEach(l => console.log(`  x ${l}`));
+  if (report.checkReflected.length) {
+    console.log(`Meshes converted reflected (give their entry "scale": [-1, -1, -1]): ${report.checkReflected.length}`);
+    report.checkReflected.forEach(l => console.log(`  r ${l}`));
+  }
 }
 if (report.unresolvedParents.length) {
   console.log(`Unresolved parents (${report.unresolvedParents.length}), placed by their own offset only:`);
@@ -410,6 +443,14 @@ if (WRITE || FIX_PIVOTS || ADD_MISSING || REGENERATE.size || FIX_DISAGREEING.siz
   for (const k of REGENERATE) {
     if (generated[k]) merged[k] = generated[k];
     else delete merged[k];
+  }
+  // A rewritten entry keeps the "scale" of the entry it replaces (a reflected mesh stays reflected)
+  for (const [k, parts] of Object.entries(offsets)) {
+    for (const [p, old] of Object.entries(parts)) {
+      const now = merged[k]?.[p];
+      if (!old?.scale || !Array.isArray(now)) continue;
+      merged[k] = { ...merged[k], [p]: { position: now.slice(0, 3), ...(now.length >= 7 ? { quaternion: now.slice(3, 7) } : {}), scale: old.scale } };
+    }
   }
   fs.writeFileSync(OFFSETS_PATH, JSON.stringify(merged, null, 2) + '\n');
   if (WRITE) console.log(`Wrote ${newKeys.length} new components to ${path.relative(root, OFFSETS_PATH)}`);
