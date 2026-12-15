@@ -473,4 +473,72 @@ for (const releasePier of [true, false]) {
 }
 console.log('  ✓ A pier released over a snap group stays and the group moves out; for any other group the pier gives way');
 
+// --- Test 14: a snap group dropped onto other modules: single modules and smaller groups move off
+// it (a group as one block), and it stays; on a group of as many modules or more, it moves off ---
+{
+  const SIZE = [400, 200, 400];
+  const mk = (i, x, z, g) => { const m = makeModule(i, 'prod_gen_energycells_macro', SIZE, [x, 0, z]); if (g !== undefined) { m.userData.snapGroup = g; m.userData.snapStationary = true; } return m; };
+  const setup = (otherCount) => {
+    // The dropped group: 3 modules in a row along X at z = 0
+    const drop = [mk(1, -400, 0, 0), mk(2, 0, 0, 0), mk(3, 400, 0, 0)];
+    // What it lands on: one module (otherCount 1, no group) or a group of otherCount along Z from (0, 0)
+    const other = otherCount === 1 ? [mk(10, 0, 100)] : Array.from({ length: otherCount }, (_, k) => mk(10 + k, 0, 100 + k * 400, 1));
+    const v = makeViewer([...drop, ...other]);
+    v.updatePlotBoxViolations = () => {};
+    v.getModuleInitialSize = (m) => m.userData.initialSize;
+    return { v, drop, other };
+  };
+  const shapeOf = (ms) => ms.map(m => m.position.clone().sub(ms[0].position));
+  const sameShape = (ms, sh) => ms.every((m, i) => m.position.clone().sub(ms[0].position).distanceTo(sh[i]) < 1.5);
+  const apart = (v, xs, ys) => xs.every(a => ys.every(b => !overlaps(wbox(v, a), wbox(v, b))));
+  for (const [otherCount, dropMoves] of [[1, false], [2, false], [3, true], [4, true]]) {
+    const { v, drop, other } = setup(otherCount);
+    const pb = panel.getPlotBoundingBox(PLOT);
+    assert.ok(!apart(v, drop, other), 'they start overlapping');
+    const dropAt = drop.map(m => m.position.clone()), otherAt = other.map(m => m.position.clone());
+    const dropShape = shapeOf(drop), otherShape = shapeOf(other);
+    v.clearPierZonesAfterRelease(drop);
+    const label = otherCount === 1 ? 'a single module' : `a group of ${otherCount}`;
+    assert.ok(apart(v, drop, other), `dropped on ${label}: nothing overlaps afterwards`);
+    assert.ok(sameShape(drop, dropShape) && sameShape(other, otherShape), `dropped on ${label}: both keep their shape`);
+    const dropMoved = drop.some((m, i) => m.position.distanceTo(dropAt[i]) > 1);
+    const otherMoved = other.some((m, i) => m.position.distanceTo(otherAt[i]) > 1);
+    assert.strictEqual(dropMoved, dropMoves, `dropped on ${label}: the dropped group ${dropMoves ? 'moves' : 'stays'}`);
+    assert.strictEqual(otherMoved, !dropMoves, `dropped on ${label}: it ${dropMoves ? 'stays' : 'moves'}`);
+    for (const m of [...drop, ...other]) assert.ok(!v.isModuleOutsidePlot(m, pb), 'all inside the plot');
+  }
+  console.log('  ✓ A dropped snap group pushes single modules and smaller groups off it; it moves off a group as big or bigger');
+}
+
+// --- Test 15: a pier_ter_harbor_02 ignores collisions with other piers: put in another pier's
+// tunnel, neither moves on a release; two other piers in the same place are still moved apart ---
+for (const macro of ['pier_ter_harbor_02_macro', 'pier_arg_harbor_04_macro']) {
+  const a = makePier(0, [2000, 0, 0]);
+  const b = makePier(1, [-6000, 0, -5000]);
+  b.userData.macro = macro;
+  const v = makeViewer([a, b]);
+  v.updatePlotBoxViolations = () => {};
+  v.getModuleInitialSize = (m) => m.userData.initialSize;
+  const pb = panel.getPlotBoundingBox(PLOT);
+  const z = panel.getPierProngCorridors(a, pb, v)[1];
+  const bb = wbox(v, b);
+  b.position.x += (z.min.x + z.max.x) / 2 - (bb.min.x + bb.max.x) / 2;
+  b.position.y += (z.min.y + z.max.y) / 2 - (bb.min.y + bb.max.y) / 2;
+  b.position.z += (z.min.z + z.max.z) / 2 - (bb.min.z + bb.max.z) / 2;
+  v.modulesGroup.updateMatrixWorld(true);
+  const inTunnel = () => panel.getPierProngCorridors(a, pb, v).some(c => overlaps(wbox(v, b), c));
+  assert.ok(inTunnel(), 'b starts in a\'s tunnel');
+  const aAt = a.position.clone(), bAt = b.position.clone();
+  v.clearPierZonesAfterRelease([]);
+  const moved = a.position.distanceTo(aAt) > 1 || b.position.distanceTo(bAt) > 1;
+  if (macro === 'pier_ter_harbor_02_macro') {
+    assert.ok(!moved, 'a pier_ter_harbor_02 in another pier\'s tunnel: neither pier moves');
+    assert.ok(panel.piersIgnoreEachOther(a, b) && panel.piersIgnoreEachOther(b, a), 'either way round');
+  } else {
+    assert.ok(moved && !inTunnel(), 'two other piers are still moved apart');
+    assert.ok(!panel.piersIgnoreEachOther(a, b), 'other piers collide');
+  }
+}
+console.log('  ✓ A pier_ter_harbor_02 ignores collisions with other piers; other piers are still kept apart');
+
 console.log('✓ Verified: docks first, then the remaining modules placed with overlap checks against docks, pier zones and placed modules.');

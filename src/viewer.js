@@ -77,6 +77,8 @@ import {
   keepModulesInsidePlot,
   clearPierProngCorridors,
   clearSnapGroupsFromPierZones,
+  resolveSnapGroupOverlaps,
+  piersIgnoreEachOther,
   getPierProngCorridors,
   separatePierZones,
   placeModulesAroundDocks,
@@ -2983,7 +2985,9 @@ export class StationViewer {
    * exclusion zones. The released piers stay where they were put (anything in their zones moves
    * out); a released module that landed in a zone moves out like any other (clearPierProngCorridors),
    * and a released snap group in a zone, or one in a released pier's zones, moves out as one block
-   * (clearSnapGroupsFromPierZones); a pier gives way to any other group.
+   * (clearSnapGroupsFromPierZones); a pier gives way to any other group. Before that, a released snap
+   * group on other modules pushes single modules and smaller groups off it, or moves off a group as
+   * big or bigger (resolveSnapGroupOverlaps).
    * Then the plot is checked again: whatever reaches outside it (the released modules as one block,
    * others one by one) moves to the closest place inside, off any module it overlaps, and the zones
    * are cleared again, until nothing is outside (a few rounds at most). Moves made are synced to the
@@ -3004,6 +3008,13 @@ export class StationViewer {
     // (a snap group moved with the gizmo stays as one: none of its modules is pushed on its own)
     for (const m of visible) if (m.userData?.snapStationary) keep.add(m);
     const hasPiers = visible.some(m => isPierModule(m));
+    // A released snap group on other modules: single modules and smaller groups move off it, else
+    // it moves off them (a group of as many modules or more, a pier, a Perimeter-stacked dock)
+    const releasedGroups = new Set((released || []).map(m => m.userData?.snapGroup).filter(g => g !== undefined));
+    for (const g of releasedGroups) {
+      const members = visible.filter(m => m.userData?.snapGroup === g);
+      resolveSnapGroupOverlaps(members, mods, pb, this, { isFixed: (m) => !!m.userData?.perimeterStacked });
+    }
     // Piers the Perimeter stacking placed stay where they are too, unless one now has a box in
     // another pier's zones or its zones over another pier's box (e.g. a released pier's zones over
     // it): no pier's box may be in a zone, so that one gives way and is no longer kept as stacked
@@ -3016,7 +3027,7 @@ export class StationViewer {
         Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > 0.5;
       for (const s of piers) {
         if (!s.userData?.perimeterStacked || keep.has(s)) continue;
-        const conflict = piers.some(o => o !== s &&
+        const conflict = piers.some(o => o !== s && !piersIgnoreEachOther(s, o) &&
           (zones.get(o).some(z => hit(box.get(s), z)) || zones.get(s).some(z => hit(box.get(o), z))));
         if (conflict) delete s.userData.perimeterStacked;
       }
