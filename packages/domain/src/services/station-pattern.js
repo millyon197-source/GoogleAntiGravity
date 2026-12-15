@@ -166,6 +166,8 @@ export function detectStationPatterns(modules) {
     }
     const vert = R.filter(r => r.m.category === 'structure' && r.r < 100 && r.y > out.baseY + 50 && r.y < colHabs[0].y);
     if (vert.length) h.verticalOffsets = vert.map(r => r.y - out.baseY).sort((a, b) => a - b);
+    // A column without the twist is not the pattern: A600's values, as for any missing pattern
+    if (!h.present) out.helix = clone(DEFAULT_STATION_PATTERN.helix);
   }
 
   // Storage in a ring below the base level
@@ -226,9 +228,11 @@ export function describeStationPatterns(p) {
  * @param {object} patterns detectStationPatterns' result
  * @param {{ spokes?: boolean, helix?: boolean, symmetry?: boolean, ring?: boolean }} features
  * @param {{ gap?: number, maxHeight?: number }} [options] maxHeight: the most the column's levels may
- *   rise above the base (the plot's room), default 20 km; maxRadius: how far out the base frame's
- *   rings go before the frame continues on a level below, default 8 km
- * @returns {Map<any, {x:number,y:number,z:number,yaw:number,pitch:number,roll:number}>} by item key
+ *   rise above the base (the plot's room), default 20 km; maxRadius: how far out the station may
+ *   reach (the base frame's rings stop short of it by the longest pier, then continue on a level
+ *   below; the arms multiply rather than pass it), default 8 km
+ * @returns {Map<any, {x:number,y:number,z:number,yaw:number,pitch:number,roll:number,flexible:boolean}>}
+ *   by item key; flexible: not taken from the blueprint, so free to slide outward when it overlaps
  */
 export function placeStationPattern(items, patterns, features = {}, { gap = 50, maxHeight = 20000, maxRadius = 8000 } = {}) {
   const P = patterns || clone(DEFAULT_STATION_PATTERN);
@@ -245,7 +249,9 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
   const piers = items.filter(it => it.isPier);
   const docks = items.filter(isDockArea);
   const structure = items.filter(it => it.category === 'structure');
-  const vertical = structure.filter(isVerticalStructure);
+  // As many vertical structures under the column as the pattern has there; any others join the frame
+  const allVertical = structure.filter(isVerticalStructure).sort((a, b) => rel(a).r - rel(b).r || rel(a).y - rel(b).y);
+  const vertical = allVertical.slice(0, Math.max(1, (patterns?.helix?.verticalOffsets || []).length));
   const habs = items.filter(it => it.category === 'habitation');
   const prods = items.filter(it => it.category === 'production');
   const stores = items.filter(it => it.category === 'storage');
@@ -255,11 +261,15 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
   // --- The base frame (y = 0) ---
   const hubDock = S.hubDock && docks.length ? [...docks].sort((a, b) => rel(a).r - rel(b).r)[0] : null;
   if (hubDock) put(hubDock, 0, 0, 0, hubDock.rotation?.yaw || 0);
-  const frame = [...structure.filter(it => !isVerticalStructure(it)), ...docks.filter(d => d !== hubDock)].sort((a, b) => rel(a).r - rel(b).r || rel(a).h - rel(b).h);
+  // (dock areas first, so they stay on the base level: the levels below are for structure)
+  const byR = (a, b) => rel(a).r - rel(b).r || rel(a).h - rel(b).h;
+  const frameDocks = docks.filter(d => d !== hubDock).sort(byR);
+  const frameStructure = structure.filter(it => !vertical.includes(it)).sort(byR);
+  const frame = S.present ? [...frameStructure, ...frameDocks].sort(byR) : [...frameDocks, ...frameStructure];
   const N = features.spokes ? Math.max(1, S.count) : 0;
   const spokeHeading = (j) => S.startHeading + j * S.angleStep;
   const nearestSpoke = (h) => ((Math.round(norm(h - S.startHeading) / S.angleStep) % N) + N) % N;
-  const spokeEnd = new Array(Math.max(N, 1)).fill(0);
+  const spokeEnd = new Array(Math.max(N, 1)).fill(0), spokeOuter = new Array(Math.max(N, 1)).fill(0);
   const yawFor = (it, h, offsets) => h + (offsets?.[it.macro] ?? 0);
   // c of the N spokes: spread evenly round the axis with point symmetry, else the first c in turn
   const spread = (c) => features.symmetry
@@ -267,7 +277,10 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
     : [...Array(Math.min(c, N)).keys()];
   // All N spokes, the evenly spread ones first (2 → opposite, 4 → a cross, ...)
   const balancedOrder = () => { const o = []; for (const c of [2, 4, 8, N]) for (const j of spread(Math.min(c, N))) if (!o.includes(j)) o.push(j); for (let j = 0; j < N; j++) if (!o.includes(j)) o.push(j); return o; };
-  let frameOuter = 0;
+  let frameOuter = 0, frameBottom = 0;
+  // The frame stops short of maxRadius by the longest pier, so the piers past its ends fit too
+  const longestPier = Math.max(0, ...piers.map(it => along(it, S.pierYawOffsets?.[it.macro] ?? 0)));
+  const frameLimit = Math.max(S.radii[0] || 800, maxRadius - (piers.length ? longestPier + 300 + gap : 0));
   if (N > 0) {
     if (S.present) {
       // As in the blueprint, relative to the axis and the base level
@@ -280,17 +293,41 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
       // Ring after ring outward, one module per spoke; a last partial ring spread across the spokes.
       // Past maxRadius the spokes start again on a frame level further down (below the storage ring)
       const seq = (k) => (k < S.radii.length ? S.radii[k] : (S.radii[S.radii.length - 1] || 0) + (k - S.radii.length + 1) * S.step);
-      let prevR = 0, prevExt = 0, floor = 0;
+      // Each spoke goes out as far as its own modules need: one big module (a shipyard dock) moves
+      // only its own spoke out, not the whole ring
+      const frameTall = Math.max(0, ...frameStructure.map(it => size(it).y)) + gap;
+      const storeHalf = Math.max(0, ...stores.map(it => size(it).y)) / 2;
+      const hubClear = hubDock ? Math.max(size(hubDock).x, size(hubDock).z) / 2 : 0;
+      const tang = (w) => (N > 1 ? (w + gap) / (2 * Math.sin(Math.PI / N)) : 0);
+      let floor = 0;
+      let spokeR = new Array(N).fill(0), spokeExt = new Array(N).fill(0);
       for (let k = 0, i = 0; i < frame.length; k++) {
         const ring = frame.slice(i, i + N);
-        const ext = Math.max(...ring.map(it => along(it, S.yawOffsets?.[it.macro] ?? 0)));
-        let radius = prevR && (prevExt + ext) / 2 > seq(k) - prevR + 1 ? prevR + (prevExt + ext) / 2 + gap : seq(k);
-        if (radius + ext / 2 > maxRadius && k > 0) { floor++; k = 0; prevR = 0; radius = seq(0); }
-        i += ring.length;
-        const y = floor === 0 ? 0 : -(G.drop + floor * H.levelHeight * 2);
         const slots = ring.length === N ? [...Array(N).keys()] : spread(ring.length);
-        ring.forEach((it, q) => { const j = slots[q]; putPolar(it, radius, y, spokeHeading(j), yawFor(it, spokeHeading(j), S.yawOffsets)); if (floor === 0) spokeEnd[j] = radius; });
-        prevR = radius; prevExt = ext;
+        const off = (it) => S.yawOffsets?.[it.macro] ?? 0;
+        const widthAt = new Map(ring.map((it, q) => [slots[q], along(it, off(it) + 90)]));
+        const radii = (fl, sr, se) => ring.map((it, q) => {
+          const j = slots[q], ext = along(it, off(it));
+          const w = Math.max(widthAt.get(j), widthAt.get((j + 1) % N) || 0, widthAt.get((j + N - 1) % N) || 0);
+          const inner = sr[j] ? sr[j] + (se[j] + ext) / 2 + gap : (fl === 0 && hubClear ? hubClear + ext / 2 + gap : 0);
+          return Math.max(seq(k), inner, tang(w));
+        });
+        let rs = radii(floor, spokeR, spokeExt);
+        if (k > 0 && ring.some((it, q) => rs[q] + along(it, off(it)) / 2 > frameLimit)) {
+          floor++; k = 0;
+          spokeR = new Array(N).fill(0); spokeExt = new Array(N).fill(0);
+          rs = radii(floor, spokeR, spokeExt);
+        }
+        i += ring.length;
+        // (the floors below: under the storage ring, as close as the frame's height allows)
+        const y = floor === 0 ? 0 : -(G.drop + storeHalf + frameTall / 2 + gap + (floor - 1) * frameTall);
+        frameBottom = Math.min(frameBottom, y - frameTall / 2);
+        ring.forEach((it, q) => {
+          const j = slots[q], ext = along(it, off(it));
+          putPolar(it, rs[q], y, spokeHeading(j), yawFor(it, spokeHeading(j), S.yawOffsets));
+          spokeR[j] = rs[q]; spokeExt[j] = ext;
+          if (floor === 0) { spokeEnd[j] = rs[q]; spokeOuter[j] = rs[q] + ext / 2; }
+        });
       }
     }
     frameOuter = Math.max(0, ...spokeEnd);
@@ -304,12 +341,11 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
 
   // --- The column: vertical structure, habitats (turned per level), production arms, spine storage ---
   // Levels go up from the base; no more of them than fit in maxHeight, so a big plan gets several
-  // habitats per level (a small ring round the axis) and longer arms rather than a taller column
+  // habitats per level (a small ring round the axis), and more arms (2 → 4 → 8, evenly spread) when
+  // the arms would reach past maxRadius. Without the blueprint's own column, the levels are as far
+  // apart as the tallest module needs.
   const twist = features.helix ? H.twist : 0;
-  const armHeadings = features.symmetry ? (H.armHeadings.length >= 2 ? H.armHeadings : [0, 180]) : [H.armHeadings[0] ?? 0];
-  const arms = armHeadings.length;
-  // Defense (and anything else) on arms of their own, halfway between the production arms
-  const sideHeadings = arms >= 2 ? armHeadings.map((a, i) => a + norm(armHeadings[(i + 1) % arms] - a + 360) / 2) : [armHeadings[0] + 180];
+  const baseArms = features.symmetry ? (H.armHeadings.length >= 2 ? H.armHeadings : [0, 180]) : [H.armHeadings[0] ?? 0];
   let vy = 0;
   [...vertical].sort((a, b) => rel(a).y - rel(b).y).forEach((it, i) => {
     const y = H.verticalOffsets[i] ?? (vy + size(it).y / 2 + gap);
@@ -321,47 +357,80 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
   const sortedProds = [...prods].sort((a, b) => level10(a) - level10(b) || rel(a).r - rel(b).r);
   const sides = [...defense, ...rest].sort((a, b) => level10(a) - level10(b) || rel(a).r - rel(b).r);
   const tallest = Math.max(0, ...[...habs, ...prods, ...sides].map(it => size(it).y));
-  const levelHeight = Math.max(H.levelHeight, tallest > H.levelHeight * 1.5 ? tallest + gap : 0);
-  const firstLevel = Math.max(H.firstLevel, vy + gap);
-  const maxLevels = Math.max(1, Math.floor((maxHeight - firstLevel) / levelHeight) + 1);
-  const wanted = Math.max(habs.length, Math.ceil(prods.length / Math.max(1, arms * H.perArm)), Math.ceil(sides.length / Math.max(1, sideHeadings.length * H.perArm)), prods.length || habs.length || sides.length ? 1 : 0);
-  const levels = Math.min(wanted, maxLevels);
-  const share = (n, i) => Math.ceil(n / levels) * i >= n ? 0 : Math.min(Math.ceil(n / levels), n - Math.ceil(n / levels) * i);
-  // Lay modules along arms (headings relative to the level's yaw) from radius r0, each to the arm
-  // nearest its own blueprint heading, the arms filled evenly
-  const layArms = (list, headings, y, levelYaw, r0, yawOffset) => {
-    const n = headings.length, cap = Math.ceil(list.length / n);
-    const filled = new Array(n).fill(0), armR = new Array(n).fill(0);
-    for (const it of list) {
-      const order = headings.map((ah, a) => [Math.abs(norm(rel(it).h - levelYaw - ah)), a]).sort((x, z) => x[0] - z[0]).map(([, a]) => a);
-      const a = order.find(k => filled[k] < cap) ?? filled.indexOf(Math.min(...filled));
-      filled[a]++;
-      const ext = along(it, yawOffset);
-      // the pattern's pitch when the module fits in it (modules snapped end to end), else its length
-      const r = armR[a] ? armR[a] + (ext > H.armPitch + 1 ? ext + gap : H.armPitch) : Math.max(r0, ext / 2 + gap);
-      armR[a] = r;
-      const h = levelYaw + headings[a];
-      putPolar(it, r, y, h, h + yawOffset);
+  const levelHeight = H.present ? H.levelHeight : Math.max(H.levelHeight, tallest + gap);
+  const firstLevel = Math.max(H.firstLevel, vy + gap + (H.present ? 0 : tallest / 2));
+  const storeTall = Math.max(0, ...stores.map(it => size(it).y));
+  const below = Math.max(features.ring && stores.length ? G.drop + storeTall / 2 : 0, -frameBottom);
+  const columnRoom = Math.max(firstLevel, maxHeight - below - tallest / 2);
+  const maxLevels = Math.max(1, Math.floor((columnRoom - firstLevel) / levelHeight) + 1);
+  // One try of the column with the arms multiplied by m: the poses and how far out they reach
+  const layColumn = (m) => {
+    const poses = new Map();
+    const at = (it, x, y, z, yaw) => poses.set(it, { x, y, z, yaw });
+    const atPolar = (it, r, y, h, yaw) => at(it, r * Math.sin(h * Math.PI / 180), y, r * Math.cos(h * Math.PI / 180), yaw);
+    const armHeadings = [];
+    for (let k = 0; k < m; k++) for (const a of baseArms) armHeadings.push(a + k * 360 / (baseArms.length * m));
+    const arms = armHeadings.length;
+    // Defense (and anything else) on arms of their own, halfway between the production arms
+    const sorted = [...armHeadings].sort((a, b) => norm(a) - norm(b));
+    const sideHeadings = arms >= 2 ? sorted.map((a, i) => a + ((norm(sorted[(i + 1) % arms] - a) + 360) % 360 || 360) / 2) : [armHeadings[0] + 180];
+    const allArms = arms + (sides.length ? sideHeadings.length : 0);
+    const wanted = Math.max(habs.length, Math.ceil(prods.length / Math.max(1, arms * H.perArm)), Math.ceil(sides.length / Math.max(1, sideHeadings.length * H.perArm)), prods.length || habs.length || sides.length ? 1 : 0);
+    const levels = Math.min(wanted, maxLevels);
+    const share = (n, i) => Math.ceil(n / levels) * i >= n ? 0 : Math.min(Math.ceil(n / levels), n - Math.ceil(n / levels) * i);
+    let reach = 0, top = 0;
+    // Lay modules along arms (headings relative to the level's yaw), the first clear of the hub
+    // (edge) and of the arms beside it; each to the arm nearest its own blueprint heading
+    const layArms = (list, headings, y, levelYaw, edge, yawOffset) => {
+      const n = headings.length, cap = Math.ceil(list.length / n);
+      const filled = new Array(n).fill(0), armR = new Array(n).fill(0), armExt = new Array(n).fill(0);
+      for (const it of list) {
+        const order = headings.map((ah, a) => [Math.abs(norm(rel(it).h - levelYaw - ah)), a]).sort((x, z) => x[0] - z[0]).map(([, a]) => a);
+        const a = order.find(k => filled[k] < cap) ?? filled.indexOf(Math.min(...filled));
+        filled[a]++;
+        const ext = along(it, yawOffset), width = along(it, yawOffset + 90);
+        // (a column from the blueprint keeps its own start when the module just touches the hub:
+        // snapped end to end there, no gap)
+        const hubClear = edge + ext / 2 + (H.present && H.armStart >= edge + ext / 2 - 1 ? 0 : gap);
+        const first = Math.max(H.armStart, hubClear, allArms > 1 ? (width + gap) / (2 * Math.sin(Math.PI / allArms)) : 0);
+        // the pattern's pitch when the module fits in it (modules snapped end to end), else its length
+        const need = armR[a] ? (armExt[a] + ext) / 2 : 0;
+        const r = armR[a] ? armR[a] + (need > H.armPitch + 1 ? need + gap : H.armPitch) : first;
+        armR[a] = r; armExt[a] = ext;
+        reach = Math.max(reach, r + ext / 2);
+        const h = levelYaw + headings[a];
+        atPolar(it, r, y, h, h + yawOffset);
+      }
+    };
+    for (let i = 0, hi = 0, p = 0, d = 0; i < levels; i++) {
+      const y = firstLevel + i * levelHeight;
+      const levelYaw = H.baseYaw + i * twist;
+      top = Math.max(top, y);
+      const habsHere = sortedHabs.slice(hi, hi += share(habs.length, i));
+      let edge = 0;
+      if (habsHere.length === 1) { at(habsHere[0], 0, y, 0, levelYaw); edge = Math.max(size(habsHere[0]).x, size(habsHere[0]).z) / 2; }
+      else if (habsHere.length > 1) {
+        const ext = Math.max(...habsHere.map(it => Math.max(size(it).x, size(it).z)));
+        const hubR = Math.max(ext + gap, habsHere.length * (ext + gap) / (2 * Math.PI));
+        habsHere.forEach((it, q) => { const h = levelYaw + q * 360 / habsHere.length; atPolar(it, hubR, y, h, h); });
+        edge = hubR + ext / 2;
+      }
+      layArms(sortedProds.slice(p, p += share(prods.length, i)), armHeadings, y, levelYaw, edge, H.prodYawOffset);
+      layArms(sides.slice(d, d += share(sides.length, i)), sideHeadings, y, levelYaw, edge, 0);
     }
+    return { poses, reach, top };
   };
-  let top = 0;
-  for (let i = 0, hi = 0, p = 0, d = 0; i < levels; i++) {
-    const y = firstLevel + i * levelHeight;
-    const levelYaw = H.baseYaw + i * twist;
-    top = Math.max(top, y);
-    const habsHere = sortedHabs.slice(hi, hi += share(habs.length, i));
-    let hubR = 0;
-    if (habsHere.length === 1) put(habsHere[0], 0, y, 0, levelYaw);
-    else if (habsHere.length > 1) {
-      const ext = Math.max(...habsHere.map(it => Math.max(size(it).x, size(it).z)));
-      hubR = Math.max(ext + gap, habsHere.length * (ext + gap) / (2 * Math.PI));
-      habsHere.forEach((it, q) => { const h = levelYaw + q * 360 / habsHere.length; putPolar(it, hubR, y, h, h); });
-      hubR += ext / 2;
-    }
-    const r0 = Math.max(H.armStart, hubR + gap);
-    layArms(sortedProds.slice(p, p += share(prods.length, i)), armHeadings, y, levelYaw, r0, H.prodYawOffset);
-    layArms(sides.slice(d, d += share(sides.length, i)), sideHeadings, y, levelYaw, r0, 0);
+  // (with a module's length to spare: overlaps found later slide outward)
+  const longestArmModule = Math.max(0, ...[...prods, ...sides].map(it => Math.max(size(it).x, size(it).z)));
+  const armRoom = maxRadius - longestArmModule;
+  let best = null;
+  for (const m of [1, 2, 3, 4, 6, 8, 12]) {
+    const tryM = layColumn(m);
+    if (!best || tryM.reach < best.reach) best = tryM;
+    if (tryM.reach <= armRoom) { best = tryM; break; }
   }
+  for (const [it, v] of best.poses) put(it, v.x, v.y, v.z, v.yaw);
+  const top = best.top;
   // Storage: the ring below the base first (further rings outward when there are more), then the
   // column's spine between the levels (without the ring, on up the column as far as maxHeight),
   // then more rings below
@@ -386,7 +455,8 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
   }
   // (between the levels every spineStep; above the top level, stacked)
   const columnTop = Math.max(top, firstLevel) + levelHeight / 2;
-  for (let y = firstLevel + H.spineStart; si < sortedStores.length;) {
+  // (without the blueprint's column the levels have no room between them: on top instead)
+  for (let y = H.present ? firstLevel + H.spineStart : columnTop + levelHeight / 2; si < sortedStores.length;) {
     if (y > (features.ring ? columnTop : maxHeight)) break;
     const it = sortedStores[si++];
     put(it, 0, y, 0, it.rotation?.yaw || 0);
@@ -399,7 +469,11 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
   const reach = Math.max(frameOuter, ...[...out.values()].map(v => Math.hypot(v.x, v.z)));
   if (N > 0) {
     const taken = new Set();
-    const order = balancedOrder();
+    // the shortest spokes first, in opposite pairs (balanced, so 2 piers face each other)
+    const half = Math.floor(N / 2);
+    const order = S.present || N % 2 ? balancedOrder() : [...Array(half).keys()]
+      .sort((a, b) => Math.max(spokeOuter[a], spokeOuter[a + half]) - Math.max(spokeOuter[b], spokeOuter[b + half]) || a - b)
+      .flatMap(j => [j, j + half]);
     const sortedPiers = [...piers].sort((a, b) => rel(a).h - rel(b).h);
     sortedPiers.forEach((it, q) => {
       let j = S.present ? nearestSpoke(rel(it).h) : null;
@@ -409,7 +483,8 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
       const h = spokeHeading(j);
       const end = spokeEnd[j] || frameOuter;
       if (S.present) { const r = rel(it); put(it, r.x, r.y, r.z, it.rotation?.yaw || 0); return; }
-      const radius = end + S.pierGap + round * (S.pierGap + Math.max(size(it).x, size(it).z));
+      const pierAlong = along(it, S.pierYawOffsets?.[it.macro] ?? 0);
+      const radius = Math.max(end + S.pierGap, (spokeOuter[j] || end) + pierAlong / 2 + gap) + round * (S.pierGap + pierAlong);
       putPolar(it, radius, 0, h, yawFor(it, h, S.pierYawOffsets));
     });
   } else {
@@ -417,6 +492,43 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
       const h = S.startHeading + q * 360 / piers.length;
       putPolar(it, reach + S.pierGap + Math.max(size(it).x, size(it).z) / 2, 0, h, yawFor(it, h, S.pierYawOffsets));
     });
+  }
+
+  // --- Last: what was not taken from the blueprint and still overlaps (axis-aligned boxes, as the
+  // viewer checks them; a turned module's box is wider than the module) slides outward along its
+  // own spoke or arm until clear, the innermost first ---
+  const fromBlueprint = (it) => (S.present && (it.isPier || frame.includes(it) || it === hubDock)) ||
+    (H.present && (it.category === 'habitation' || it.category === 'production' || sides.includes(it) || vertical.includes(it))) ||
+    (G.present && it.category === 'storage');
+  const box = (it, v) => {
+    const sz = size(it), a = v.yaw * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+    const hx = (c * sz.x + sn * sz.z) / 2, hz = (sn * sz.x + c * sz.z) / 2, hy = sz.y / 2;
+    return { minX: v.x - hx, maxX: v.x + hx, minY: v.y - hy, maxY: v.y + hy, minZ: v.z - hz, maxZ: v.z + hz };
+  };
+  const margin = Math.min(gap, 15);
+  const hits = (a, b) => Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX) > -margin + 1e-6 && Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY) > 1e-6 && Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ) > -margin + 1e-6;
+  for (const it of items) if (out.has(it.key)) out.get(it.key).flexible = !fromBlueprint(it);
+  const placed = items.filter(it => out.has(it.key) && fromBlueprint(it)).map(it => box(it, out.get(it.key)));
+  const movers = items.filter(it => out.has(it.key) && !fromBlueprint(it)).sort((a, b) => { const va = out.get(a.key), vb = out.get(b.key); return Math.hypot(va.x, va.z) - Math.hypot(vb.x, vb.z); });
+  for (const it of movers) {
+    const v = out.get(it.key);
+    const r = Math.hypot(v.x, v.z);
+    // outward from the axis; on the axis, up
+    const u = r > 1 ? { x: v.x / r, y: 0, z: v.z / r } : { x: 0, y: 1, z: 0 };
+    let b = box(it, v);
+    for (let k = 0; k < 400; k++) {
+      const hit = placed.find(o => hits(b, o));
+      if (!hit) break;
+      // the least slide along u that clears this box on some axis
+      const need = [];
+      if (Math.abs(u.x) > 1e-6) need.push(((u.x > 0 ? hit.maxX - b.minX : b.maxX - hit.minX) + margin) / Math.abs(u.x));
+      if (Math.abs(u.z) > 1e-6) need.push(((u.z > 0 ? hit.maxZ - b.minZ : b.maxZ - hit.minZ) + margin) / Math.abs(u.z));
+      if (Math.abs(u.y) > 1e-6) need.push((hit.maxY - b.minY + margin) / Math.abs(u.y));
+      const t = Math.max(1, Math.min(...need));
+      v.x += u.x * t; v.y += u.y * t; v.z += u.z * t;
+      b = box(it, v);
+    }
+    placed.push(b);
   }
   return out;
 }

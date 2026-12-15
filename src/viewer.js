@@ -90,6 +90,9 @@ import {
   getActiveActionableElements
 } from './module-display-panel.js';
 import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
+
+/** A plain copy of a box ({min, max}), to slide without touching the original. */
+const v3box = (b) => ({ min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } });
 import PART_MAIN_OFFSETS from './part-main-offsets.json' with { type: 'json' };
 import TEXTURE_LOOKUPS from './texture-lookups.json' with { type: 'json' };
 import COMPONENT_OFFSETS from './component-offsets.json' with { type: 'json' };
@@ -6184,10 +6187,42 @@ export class StationViewer {
     const bb = getPlotBoundingBox(plotConfig);
     const items = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
     const halfSpan = Math.min(bb.maxX - bb.minX, bb.maxZ - bb.minZ) / 2;
+    const poses = this.layStationPattern(items, patterns, features, bb, Math.max(2000, halfSpan - 500));
+    // What a big plan still pushes past the plot (the pattern needs more room than the plot has)
+    // comes back just inside the edge, then off whatever it lands on (moveModulesClear: the nearest
+    // clear place, out of every pier zone). Those modules leave the pattern; the rest keep it.
+    if (plotConfig && plotConfig.enabled !== false) {
+      this.stationPatternOverflow = [];
+      for (const m of modules) {
+        if (!poses.get(m)?.flexible) continue;
+        const b = this.getModuleWorldBoundingBox(m);
+        const d = { x: 0, y: 0, z: 0 };
+        for (const [k, lo, hi] of [['x', bb.minX, bb.maxX], ['y', bb.minY, bb.maxY], ['z', bb.minZ, bb.maxZ]]) {
+          if (b.max[k] - b.min[k] > hi - lo) continue;
+          if (b.min[k] < lo) d[k] = lo - b.min[k] + 1;
+          else if (b.max[k] > hi) d[k] = hi - b.max[k] - 1;
+        }
+        if (!d.x && !d.y && !d.z) continue;
+        m.position.x += d.x; m.position.y += d.y; m.position.z += d.z;
+        m.updateMatrixWorld(true);
+        moveModulesClear([m], modules, bb, this, { gap: 15 });
+        this.stationPatternOverflow.push(m);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * One placement of the Station Pattern layout at a given reach: placeStationPattern, the station
+   * centred in the plot, then the slide pass with the real world boxes. Returns the poses.
+   */
+  layStationPattern(items, patterns, features, bb, maxRadius) {
+    const modules = this.modulesGroup.children;
     const poses = placeStationPattern(items, patterns, features, {
       gap: 50,
-      maxHeight: Math.max(2000, (bb.maxY - bb.minY) - (patterns.ring.drop || 0) - 2000),
-      maxRadius: Math.max(2000, halfSpan - 2000)
+      // the whole station's height (placeStationPattern leaves room for what goes below the base)
+      maxHeight: Math.max(2000, (bb.maxY - bb.minY) - 1000),
+      maxRadius
     });
     let minY = Infinity, maxY = -Infinity;
     for (const it of items) {
@@ -6205,7 +6240,35 @@ export class StationViewer {
       m.rotation.copy(computeModuleGroupRotation(p.yaw, p.pitch, p.roll));
       m.updateMatrixWorld(true);
     }
-    return true;
+    // The real world boxes: a module not taken from the blueprint that still overlaps one placed
+    // before it (innermost first) slides outward from the axis (on the axis: up) until clear
+    const gap = 15;
+    const boxes = new Map(modules.map(m => [m, v3box(this.getModuleWorldBoundingBox(m))]));
+    const hits = (a, b) => Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > -gap + 1e-6 &&
+      Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > 1e-6 && Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > -gap + 1e-6;
+    const flexible = (m) => poses.get(m)?.flexible;
+    const radial = (m) => Math.hypot(m.position.x - bb.centerX, m.position.z - bb.centerZ);
+    const placed = modules.filter(m => !flexible(m)).map(m => boxes.get(m));
+    for (const m of modules.filter(flexible).sort((a, b) => radial(a) - radial(b))) {
+      const r = radial(m);
+      const u = r > 1 ? { x: (m.position.x - bb.centerX) / r, y: 0, z: (m.position.z - bb.centerZ) / r } : { x: 0, y: 1, z: 0 };
+      const b = boxes.get(m);
+      let moved = 0;
+      for (let k = 0; k < 400; k++) {
+        const o = placed.find(x => hits(b, x));
+        if (!o) break;
+        const need = [];
+        if (Math.abs(u.x) > 1e-6) need.push(((u.x > 0 ? o.max.x - b.min.x : b.max.x - o.min.x) + gap) / Math.abs(u.x));
+        if (Math.abs(u.z) > 1e-6) need.push(((u.z > 0 ? o.max.z - b.min.z : b.max.z - o.min.z) + gap) / Math.abs(u.z));
+        if (Math.abs(u.y) > 1e-6) need.push((o.max.y - b.min.y + gap) / Math.abs(u.y));
+        const t = Math.max(1, Math.min(...need));
+        for (const k2 of ['x', 'y', 'z']) { b.min[k2] += u[k2] * t; b.max[k2] += u[k2] * t; }
+        moved += t;
+      }
+      if (moved) { m.position.x += u.x * moved; m.position.y += u.y * moved; m.position.z += u.z * moved; m.updateMatrixWorld(true); }
+      placed.push(b);
+    }
+    return poses;
   }
 
   placeLayout(key, name, activeEntries = null) {

@@ -53,7 +53,13 @@ const all = placeStationPattern(A600, p, ALL);
 assert.strictEqual(all.size, A600.length, 'every module placed');
 const wrong = A600.filter(m => !same(all.get(m.index), relOf(m))).map(m => m.index);
 assert.deepStrictEqual(wrong, [], 'every module where the blueprint has it');
-console.log('  ✓ Spokes + Twist + Symmetry + Ring rebuild all 269 A600 modules in their blueprint pose');
+// and with A600's real sizes (1 km production snapped end to end against a 1.2 km habitat), at a
+// 10 km plot's reach
+const realSize = (m) => m.category === 'production' ? { x: 1000, y: 300, z: 300 } : m.category === 'habitation' ? { x: 1200, y: 400, z: 1200 } : { x: 100, y: 100, z: 100 };
+const A600real = A600.map(m => ({ ...m, size: realSize(m) }));
+const real = placeStationPattern(A600real, p, ALL, { maxRadius: 9500, maxHeight: 19000 });
+assert.deepStrictEqual(A600real.filter(m => !same(real.get(m.index), relOf(m))).map(m => m.index), [], 'every module where the blueprint has it, at real sizes');
+console.log('  ✓ Spokes + Twist + Symmetry + Ring rebuild all 269 A600 modules in their blueprint pose (also at real sizes)');
 
 // --- 3. Each pattern changes only its own part ---
 const changed = (f) => { const o = placeStationPattern(A600, p, { ...ALL, ...f }); const c = {}; for (const m of A600) if (!same(o.get(m.index), relOf(m))) c[m.category] = (c[m.category] || 0) + 1; return { o, c }; };
@@ -101,8 +107,11 @@ console.log('  ✓ Turning a pattern off changes only its part: twist → column
   const habs = plan.filter(m => m.category === 'habitation').map(m => o.get(m.index));
   assert.ok(habs.every(v => Math.hypot(v.x, v.z) < 1), 'habitats on the axis');
   const piers = plan.filter(m => m.isPier).map(m => o.get(m.index));
-  const frameR = Math.max(...plan.filter(m => m.category === 'structure').map(m => Math.hypot(o.get(m.index).x, o.get(m.index).z)));
-  assert.ok(piers.every(v => Math.hypot(v.x, v.z) > frameR), 'piers past the spoke ends');
+  const hd = (v) => Math.atan2(v.x, v.z) * 180 / Math.PI;
+  for (const pv of piers) {
+    const onSpoke = plan.filter(m => m.category === 'structure').map(m => o.get(m.index)).filter(v => Math.abs(v.y) < 1 && Math.abs(norm(hd(v) - hd(pv))) < 1);
+    assert.ok(onSpoke.every(v => Math.hypot(v.x, v.z) < Math.hypot(pv.x, pv.z)), 'each pier past the end of its spoke');
+  }
 }
 console.log('  ✓ A plan without the patterns: found absent, laid out with A600\'s values, every module on its own spot');
 
