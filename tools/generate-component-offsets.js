@@ -229,6 +229,14 @@ const generated = {};
 const atOrigin = {};
 const partParents = {};
 const report = { components: 0, noXml: [], unresolvedParents: [], rotatedPartMain: [], partMainMismatch: [], checkOk: 0, checkFail: [], checkReflected: [] };
+// Parts whose XML <size> box is wrong, not their placement, so the mesh check skips them.
+// The Paranid light cones: a 12-vertex billboard whose box has the mesh's exact size, but whose
+// centre is 0.3 x the mesh centre (turned by the connection), 14 m from the mesh. In the viewer each
+// cone fans out from its lamp on the hull at the XML connection position, so the placement stands.
+const BOX_QUIRKS = new Set([
+  'hab_par_m_01/fx_lightcone', 'hab_par_m_01/fx_lightcone01', 'hab_par_m_01/fx_lightcone002', 'hab_par_m_01/fx_lightcone003',
+  'storage_par_s_container_01/fx_lightcone', 'storage_par_s_container_01/fx_lightcone01',
+]);
 const comparison = { agree: 0, disagree: [], missingInTable: 0, pivotFixes: [], missing: [], disagreeFixes: [] };
 
 for (const bucket of Object.values(table)) {
@@ -309,7 +317,7 @@ for (const bucket of Object.values(table)) {
       // Parts the loader never draws (collision volumes, bounding boxes, triggers, damage areas, e.g.
       // the 49 collision boxes of landmarks_player_hq_01_research) are not checked
       const hidden = /collision|bbox|boundingbox|bounding_box|geometryinvisible|damagearea|triggerpart/.test(partName);
-      if (CHECK && !offsets[key] && conn.size && !hidden) {
+      if (CHECK && !offsets[key] && conn.size && !hidden && !BOX_QUIRKS.has(`${key}/${partName}`)) {
         const c = meshCenter(folderAbs, partName);
         if (c) {
           const placed = qRotate(quat, c).map((v, i) => v + pos[i] + groupShift[i]);
