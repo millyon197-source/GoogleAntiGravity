@@ -316,7 +316,8 @@ export function describeStationPatterns(p) {
  *   the blueprint's, used for order and, with spokes in the blueprint, for radii
  * @param {object} patterns detectStationPatterns' result
  * @param {{ spokes?: boolean, helix?: boolean, symmetry?: boolean, ring?: boolean, linear?: boolean }} features
- *   (linear: the rows instead; the radial four are then not used)
+ *   (linear: the rows instead; the radial four are then not used. linearFresh: the rows laid out
+ *   anew even where the blueprint has them, with the blueprint's own direction, step and layers)
  * @param {{ gap?: number, maxHeight?: number }} [options] maxHeight: the most the column's levels may
  *   rise above the base (the plot's room), default 20 km; maxRadius: how far out the station may
  *   reach (the base frame's rings stop short of it by the longest pier, then continue on a level
@@ -330,7 +331,7 @@ export function describeStationPatterns(p) {
  */
 export function placeStationPattern(items, patterns, features = {}, { gap = 50, maxHeight = 20000, maxRadius = 8000 } = {}) {
   const P = patterns || clone(DEFAULT_STATION_PATTERN);
-  if (features.linear) return placeLinearRows(items, P, { gap, maxRadius });
+  if (features.linear || features.linearFresh) return placeLinearRows(items, P, { gap, maxRadius, fresh: !!features.linearFresh });
   const S = P.spokes, H = P.helix, G = P.ring;
   const out = new Map();
   const ax = P.axis?.x || 0, az = P.axis?.z || 0, by = P.baseY || 0;
@@ -630,7 +631,8 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
 
 /**
  * The rows layout (the linear pattern). With the rows in the blueprint, every module keeps its
- * blueprint pose (relative to the footprint's middle and the base level). Otherwise a station of
+ * blueprint pose (relative to the footprint's middle and the base level), unless fresh: then, as
+ * without them, the rows are laid out anew, with the blueprint's measured values. A station of
  * rows along the pattern's direction: a spine layer at the base level (structure, then dock areas,
  * defense and the rest), production in layers above and below it, habitats above, storage at the
  * bottom. In each layer the modules go along rows a multiple of the step apart (the pattern's pitch,
@@ -639,13 +641,13 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
  * spine rows' ends, pointing out along the rows.
  * @returns {Map} as placeStationPattern's
  */
-function placeLinearRows(items, P, { gap = 50, maxRadius = 8000 } = {}) {
+function placeLinearRows(items, P, { gap = 50, maxRadius = 8000, fresh = false } = {}) {
   const L = P.linear || clone(DEFAULT_STATION_PATTERN.linear);
   const out = new Map();
   const by = P.baseY || 0;
   const size = (it) => it.size || { x: 100, y: 100, z: 100 };
   const along = (it, off) => { const s = size(it), a = off * Math.PI / 180; return Math.abs(Math.cos(a)) * s.z + Math.abs(Math.sin(a)) * s.x; };
-  if (L.present) {
+  if (L.present && !fresh) {
     const cx = L.centre?.x || 0, cz = L.centre?.z || 0;
     for (const it of items) out.set(it.key, { x: it.position.x - cx, y: it.position.y - by, z: it.position.z - cz, yaw: norm(yawOf(it)), pitch: it.rotation?.pitch || 0, roll: it.rotation?.roll || 0, flexible: false });
     return out;

@@ -5984,6 +5984,7 @@ export class StationViewer {
         this.applyScopeBehavior(key, val);
         break;
       case 'station-pattern':
+      case 'row-pattern':
         this.applyLayoutBehavior('pattern', 'Station Pattern');
         break;
       default:
@@ -6132,15 +6133,16 @@ export class StationViewer {
    * @returns {{ spokes: boolean, helix: boolean, symmetry: boolean, ring: boolean, any: boolean }}
    */
   getStationPatternFeatures() {
-    const keys = (getActiveActionableElements() || []).filter(e => e.decoratorId === 'station-pattern').map(e => (e.behaviorKey || e.elementId || '').toLowerCase());
+    const keys = (getActiveActionableElements() || []).filter(e => e.decoratorId === 'station-pattern' || e.decoratorId === 'row-pattern').map(e => (e.behaviorKey || e.elementId || '').toLowerCase());
     const f = {
       spokes: keys.some(k => k.includes('spoke')),
       helix: keys.some(k => k.includes('helix') || k.includes('twist')),
       symmetry: keys.some(k => k.includes('symmetr')),
       ring: keys.some(k => k.includes('ring')),
-      linear: keys.some(k => k.includes('linear'))
+      linear: keys.some(k => k.includes('linear') && !k.includes('fresh')),
+      linearFresh: keys.some(k => k.includes('fresh'))
     };
-    f.any = f.spokes || f.helix || f.symmetry || f.ring || f.linear;
+    f.any = f.spokes || f.helix || f.symmetry || f.ring || f.linear || f.linearFresh;
     return f;
   }
 

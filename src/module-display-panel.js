@@ -119,19 +119,34 @@ export const DEFAULT_DISPLAY_VALUES = [
   },
   {
     // A layout built from the loaded blueprint's patterns (station-pattern.js), each element one
-    // pattern; the values come from the blueprint, or A600's (Prod Max's for the rows) where the
-    // blueprint lacks the pattern. Linear Rows is a layout of its own: it replaces the other four
+    // pattern; the values come from the blueprint, or A600's where the blueprint lacks the pattern
     id: 'station-pattern',
     name: 'Station Pattern',
     checkboxes: [
       { id: 'pattern-spokes', name: 'Radial Spokes', isDefault: false, checked: false, behaviorKey: 'pattern-spokes' },
       { id: 'pattern-helix', name: 'Helical Twist', isDefault: false, checked: false, behaviorKey: 'pattern-helix' },
       { id: 'pattern-symmetry', name: 'Point Symmetry', isDefault: false, checked: false, behaviorKey: 'pattern-symmetry' },
-      { id: 'pattern-ring', name: 'Below-Dock Ring', isDefault: false, checked: false, behaviorKey: 'pattern-ring' },
-      { id: 'pattern-linear', name: 'Linear Rows', isDefault: false, checked: false, behaviorKey: 'pattern-linear' }
+      { id: 'pattern-ring', name: 'Below-Dock Ring', isDefault: false, checked: false, behaviorKey: 'pattern-ring' }
+    ]
+  },
+  {
+    // The rows layout (station-pattern.js' linear pattern): the station in straight rows. Each
+    // element is a layout of its own, and replaces the Station Pattern elements (and the other way
+    // round); the values come from the blueprint's rows, or Prod Max's where it has none
+    id: 'row-pattern',
+    name: 'Row Pattern',
+    checkboxes: [
+      // (a blueprint with rows keeps them as they are; one without them is laid out in rows)
+      { id: 'pattern-linear', name: 'Linear Rows', isDefault: false, checked: false, behaviorKey: 'pattern-linear' },
+      // (the rows laid out anew, with the blueprint's own row values, even when it has them)
+      { id: 'pattern-linear-fresh', name: 'Fresh Rows', isDefault: false, checked: false, behaviorKey: 'pattern-linear-fresh' }
     ]
   }
 ];
+
+/** The decorators whose elements make the station-pattern layout: Station Pattern and Row Pattern. */
+export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern']);
+export const isPatternDecorator = (decoratorId) => PATTERN_DECORATORS.includes(decoratorId);
 
 /** Which detected pattern (describeStationPatterns' key) a Station Pattern element stands for. */
 export function stationPatternKeyOf(elementIdOrKey) {
@@ -145,6 +160,17 @@ export function stationPatternKeyOf(elementIdOrKey) {
 }
 
 /**
+ * Which layout a Station Pattern element belongs to: 'radial' (the four that combine), 'linear'
+ * (Linear Rows) or 'fresh' (Fresh Rows). Elements of different layouts replace each other.
+ */
+export function stationPatternLayoutOf(elementIdOrKey) {
+  const k = String(elementIdOrKey || '').toLowerCase();
+  if (k.includes('fresh')) return 'fresh';
+  if (k.includes('linear')) return 'linear';
+  return 'radial';
+}
+
+/**
  * What the loaded blueprint has of a Station Pattern element's pattern, for its label.
  * @returns {{ present: boolean, text: string }|null} null without a viewer or plan
  */
@@ -152,7 +178,8 @@ export function getStationPatternDetail(elementIdOrKey, viewer = activeViewerIns
   const key = stationPatternKeyOf(elementIdOrKey);
   const patterns = key && viewer && typeof viewer.getStationPatterns === 'function' ? viewer.getStationPatterns() : null;
   if (!patterns) return null;
-  return { present: !!patterns[key]?.present, text: describeStationPatterns(patterns)[key] };
+  // (where the blueprint lacks it: the rows take Prod Max's values, the radial patterns A600's)
+  return { present: !!patterns[key]?.present, text: describeStationPatterns(patterns)[key], defaultsFrom: key === 'linear' ? 'Prod Max' : 'A600' };
 }
 
 // Active in-memory state of display panel values and plot config
@@ -302,27 +329,27 @@ export function detectElementConflicts(candidate, existingElements = activeActio
     }
 
     // 4. One layout at a time: a Station Pattern element and a Layout Mode element replace each other
-    if ((candidate.decoratorId === 'station-pattern' && existing.decoratorId === 'layout-mode') ||
-        (candidate.decoratorId === 'layout-mode' && existing.decoratorId === 'station-pattern')) {
+    if ((isPatternDecorator(candidate.decoratorId) && existing.decoratorId === 'layout-mode') ||
+        (candidate.decoratorId === 'layout-mode' && isPatternDecorator(existing.decoratorId))) {
       conflicts.push(existing);
       reason = `"${candidate.elementName}" and "${existing.elementName}" are both layouts.`;
     }
 
-    // 4b. Linear Rows and the radial patterns are two different layouts: they replace each other
-    if (candidate.decoratorId === 'station-pattern' && existing.decoratorId === 'station-pattern' &&
-        (stationPatternKeyOf(candidate.elementId) === 'linear') !== (stationPatternKeyOf(existing.elementId) === 'linear')) {
+    // 4b. The radial patterns, Linear Rows and Fresh Rows are different layouts: they replace each other
+    if (isPatternDecorator(candidate.decoratorId) && isPatternDecorator(existing.decoratorId) &&
+        stationPatternLayoutOf(candidate.elementId) !== stationPatternLayoutOf(existing.elementId)) {
       conflicts.push(existing);
       reason = `"${candidate.elementName}" and "${existing.elementName}" are different station layouts.`;
     }
 
     // 5. Cross-decorator conflict: Blueprint in order-of-layout conflicts with procedural layout-mode
     if (candidate.decoratorId === 'order-of-layout' && (candidate.elementId === 'layout-blueprint' || (candidate.elementName && candidate.elementName.toLowerCase().includes('blueprint')))) {
-      if (existing.decoratorId === 'layout-mode' || existing.decoratorId === 'station-pattern') {
+      if (existing.decoratorId === 'layout-mode' || isPatternDecorator(existing.decoratorId)) {
         conflicts.push(existing);
         reason = `Blueprint layout mode conflicts with procedural Layout Mode "${existing.elementName}".`;
       }
     }
-    if (candidate.decoratorId === 'layout-mode' || candidate.decoratorId === 'station-pattern') {
+    if (candidate.decoratorId === 'layout-mode' || isPatternDecorator(candidate.decoratorId)) {
       if (existing.decoratorId === 'order-of-layout' && (existing.elementId === 'layout-blueprint' || (existing.elementName && existing.elementName.toLowerCase().includes('blueprint')))) {
         conflicts.push(existing);
         reason = `Procedural Layout Mode "${candidate.elementName}" conflicts with Blueprint order.`;
@@ -940,16 +967,15 @@ export function loadDisplayPanelConfig() {
       }
 
       // A stored configuration from before the Station Pattern decorator gets it
-      if (!parsed.some(v => v.id === 'station-pattern')) {
-        parsed.push(JSON.parse(JSON.stringify(DEFAULT_DISPLAY_VALUES.find(v => v.id === 'station-pattern'))));
-      }
-      // ... and the elements added to it since
-      {
-        const stored = parsed.find(v => v.id === 'station-pattern');
-        const def = DEFAULT_DISPLAY_VALUES.find(v => v.id === 'station-pattern');
-        if (stored && Array.isArray(stored.checkboxes)) {
-          for (const cb of def.checkboxes) if (!stored.checkboxes.some(c => c.id === cb.id)) stored.checkboxes.push(JSON.parse(JSON.stringify(cb)));
-        }
+      // (and the Row Pattern decorator; each with its elements as they are now: the row elements
+      // were briefly in Station Pattern)
+      for (const id of PATTERN_DECORATORS) {
+        const def = DEFAULT_DISPLAY_VALUES.find(v => v.id === id);
+        const stored = parsed.find(v => v.id === id);
+        if (!stored) { parsed.push(JSON.parse(JSON.stringify(def))); continue; }
+        if (!Array.isArray(stored.checkboxes)) stored.checkboxes = [];
+        stored.checkboxes = stored.checkboxes.filter(c => def.checkboxes.some(d => d.id === c.id));
+        for (const cb of def.checkboxes) if (!stored.checkboxes.some(c => c.id === cb.id)) stored.checkboxes.push(JSON.parse(JSON.stringify(cb)));
       }
 
       // Ensure Layers row exists in parsed configuration
@@ -1077,8 +1103,8 @@ export function saveDisplayPanelConfig() {
 export function setAllPillsToDefault(displayValuesArray = displayValues) {
   if (!Array.isArray(displayValuesArray)) return;
   displayValuesArray.forEach(row => {
-    // The layouts (Layout Mode, Station Pattern) have no default: all unchecked
-    if (row.id === 'layout-mode' || row.id === 'station-pattern') {
+    // The layouts (Layout Mode, Station Pattern, Row Pattern) have no default: all unchecked
+    if (row.id === 'layout-mode' || isPatternDecorator(row.id)) {
       if (Array.isArray(row.checkboxes)) {
         row.checkboxes.forEach(cb => { cb.checked = false; });
       }
@@ -1193,10 +1219,10 @@ export function setBlueprintModeActive(active, viewer = null) {
     }
   } else {
     if (targetViewer && typeof targetViewer.applyLayoutBehavior === 'function') {
-      // The layout in the pipeline (Station Pattern, else a Layout Mode element) wins; else the last
+      // The layout in the pipeline (Station or Row Pattern, else a Layout Mode element) wins; else the last
       // layout, else Category Clusters
       const layoutMode = activeActionableElements.find(e => e.decoratorId === 'layout-mode');
-      if (activeActionableElements.some(e => e.decoratorId === 'station-pattern')) {
+      if (activeActionableElements.some(e => isPatternDecorator(e.decoratorId))) {
         targetViewer.applyLayoutBehavior('pattern', 'Station Pattern');
       } else if (layoutMode) {
         targetViewer.applyLayoutBehavior(layoutMode.behaviorKey || layoutMode.elementId, layoutMode.elementName);
@@ -4828,9 +4854,9 @@ export function createActionableElementCard(item, activeIndex, totalActive) {
   const elementBadge = document.createElement('span');
   elementBadge.className = 'active-behavior-badge actionable-element-badge';
   elementBadge.textContent = item.elementName;
-  if (item.decoratorId === 'station-pattern') {
+  if (isPatternDecorator(item.decoratorId)) {
     const detail = getStationPatternDetail(item.behaviorKey || item.elementId);
-    if (detail) elementBadge.title = `${detail.present ? 'In the blueprint' : 'Not in the blueprint, A600 values'}: ${detail.text}`;
+    if (detail) elementBadge.title = `${detail.present ? 'In the blueprint' : `Not in the blueprint, ${detail.defaultsFrom} values`}: ${detail.text}`;
   }
   titleGroup.appendChild(elementBadge);
 
@@ -5507,12 +5533,12 @@ export function renderDisplayPanel() {
         itemEl.appendChild(nameSpan);
 
         // Station Pattern: what the loaded blueprint has of this pattern
-        if (val.id === 'station-pattern') {
+        if (isPatternDecorator(val.id)) {
           const detail = getStationPatternDetail(cb.behaviorKey || cb.id);
           if (detail) {
             const tag = document.createElement('span');
             tag.className = `station-pattern-detail ${detail.present ? 'is-present' : 'is-absent'}`;
-            tag.textContent = detail.present ? 'in blueprint' : 'A600 values';
+            tag.textContent = detail.present ? 'in blueprint' : `${detail.defaultsFrom} values`;
             itemEl.appendChild(tag);
             itemEl.title = `${cb.name}: ${detail.text}\n${itemEl.title}`;
           }

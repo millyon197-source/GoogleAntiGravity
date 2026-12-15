@@ -145,6 +145,27 @@ console.log('  ✓ Big plans: the column stops at maxHeight, the frame at maxRad
   const o = placeStationPattern(PM, pm, { linear: true });
   const moved = PM.filter(m => { const v = o.get(m.index); return Math.hypot(v.x - (m.position.x - L.centre.x), v.y - (m.position.y - pm.baseY), v.z - (m.position.z - L.centre.z)) > 1 || Math.abs(norm(v.yaw - m.rotation.yaw)) > 0.5; });
   assert.deepStrictEqual(moved.map(m => m.index), [], 'Prod Max rebuilt as it was');
+  // Fresh Rows: Prod Max laid out anew, with its own direction, step and layers
+  {
+    const sz = { production: { x: 300, y: 300, z: 1000 }, habitation: { x: 1200, y: 400, z: 1200 }, structure: { x: 400, y: 100, z: 100 }, storage: { x: 400, y: 400, z: 400 }, docks: { x: 600, y: 300, z: 600 } };
+    const items = PM.map(m => ({ ...m, size: m.isPier ? { x: 800, y: 400, z: 6400 } : sz[m.category] || { x: 300, y: 300, z: 300 } }));
+    const f = placeStationPattern(items, pm, { linearFresh: true }, { maxRadius: 9500 });
+    assert.strictEqual(f.size, items.length, 'every module placed');
+    const kept = items.filter(m => { const v = f.get(m.index); return Math.hypot(v.x - (m.position.x - L.centre.x), v.z - (m.position.z - L.centre.z)) < 1; });
+    assert.ok(kept.length < items.length / 20, 'laid out anew, not as the blueprint has it');
+    const B = items.map(it => { const v = f.get(it.key), q = it.size, a = v.yaw * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a)); const hx = (c * q.x + sn * q.z) / 2, hz = (sn * q.x + c * q.z) / 2; return [v.x - hx, v.x + hx, v.y - q.y / 2, v.y + q.y / 2, v.z - hz, v.z + hz]; });
+    const linked = (a, b) => (a.isPier || b.isPier) && (a.predecessor?.index === b.index || b.predecessor?.index === a.index);
+    let ov = 0;
+    for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) { const a = B[i], b = B[j]; if (!linked(items[i], items[j]) && Math.min(a[1], b[1]) - Math.max(a[0], b[0]) > 1 && Math.min(a[3], b[3]) - Math.max(a[2], b[2]) > 1 && Math.min(a[5], b[5]) - Math.max(a[4], b[4]) > 1) ov++; }
+    assert.strictEqual(ov, 0, 'nothing overlaps but a pier and its mount');
+    assert.ok(B.every(b => Math.max(Math.abs(b[0]), Math.abs(b[1]), Math.abs(b[4]), Math.abs(b[5])) <= 9500 + 1), 'within maxRadius');
+    const ys = (c) => new Set(items.filter(m => m.category === c && !m.isPier).map(m => Math.round(f.get(m.key).y)));
+    assert.ok(ys('habitation').has(1000) && ys('production').has(600) && ys('production').has(-600), 'Prod Max\'s layers: habitats 1 km over the spine, production 600 m above and below');
+    // the rows run along X (Prod Max's direction): a production row shares one z
+    const prodRows = new Map();
+    for (const m of items.filter(q => q.category === 'production')) { const v = f.get(m.key); const k = `${Math.round(v.y)}|${Math.round(v.z)}`; prodRows.set(k, (prodRows.get(k) || 0) + 1); }
+    assert.ok(Math.max(...prodRows.values()) >= 8, 'production in rows along X');
+  }
   // the radial patterns are not Prod Max's; A600's rows are not there
   assert.ok(!pm.spokes.present && !pm.helix.present && !pm.ring.present, 'Prod Max has no radial pattern');
   assert.ok(!p.linear.present, 'A600 is not built in rows');
@@ -178,25 +199,30 @@ console.log('  ✓ Big plans: the column stops at maxHeight, the frame at maxRad
     assert.ok(Math.abs(norm((vm.yaw - vp.yaw) - (mt.rotation.yaw - pier.rotation.yaw))) < 0.5, 'and turned with it');
   }
 }
-console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m and rebuilt as it was; A600 laid out as rows without overlaps');
+console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m, rebuilt as it was or (Fresh Rows) as new rows; A600 laid out as rows without overlaps');
 
-// --- 7. The Station Pattern decorator in the Layout panel ---
+// --- 7. The Station Pattern and Row Pattern decorators in the Layout panel ---
 {
   const store = {};
   globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; }, clear: () => {} };
   const panel = await import('../src/module-display-panel.js');
   const dec = panel.DEFAULT_DISPLAY_VALUES.find(v => v.id === 'station-pattern');
-  assert.deepStrictEqual(dec.checkboxes.map(c => c.name), ['Radial Spokes', 'Helical Twist', 'Point Symmetry', 'Below-Dock Ring', 'Linear Rows']);
-  assert.deepStrictEqual(dec.checkboxes.map(c => panel.stationPatternKeyOf(c.behaviorKey)), ['spokes', 'helix', 'symmetry', 'ring', 'linear']);
-  // A configuration stored before the decorator existed gets it
-  store.x4_module_display_panel_config = JSON.stringify(panel.DEFAULT_DISPLAY_VALUES.filter(v => v.id !== 'station-pattern'));
-  assert.ok(panel.loadDisplayPanelConfig().some(v => v.id === 'station-pattern'), 'an old stored configuration gains the decorator');
-  // ... and one stored with the four radial elements gains Linear Rows
-  const old = JSON.parse(JSON.stringify(panel.DEFAULT_DISPLAY_VALUES));
-  old.find(v => v.id === 'station-pattern').checkboxes = old.find(v => v.id === 'station-pattern').checkboxes.filter(c => c.id !== 'pattern-linear');
+  assert.deepStrictEqual(dec.checkboxes.map(c => c.name), ['Radial Spokes', 'Helical Twist', 'Point Symmetry', 'Below-Dock Ring']);
+  assert.deepStrictEqual(dec.checkboxes.map(c => panel.stationPatternKeyOf(c.behaviorKey)), ['spokes', 'helix', 'symmetry', 'ring']);
+  const rows = panel.DEFAULT_DISPLAY_VALUES.find(v => v.id === 'row-pattern');
+  assert.deepStrictEqual(rows.checkboxes.map(c => c.name), ['Linear Rows', 'Fresh Rows']);
+  assert.deepStrictEqual(rows.checkboxes.map(c => panel.stationPatternKeyOf(c.behaviorKey)), ['linear', 'linear']);
+  // A configuration stored before the decorators existed gets them
+  store.x4_module_display_panel_config = JSON.stringify(panel.DEFAULT_DISPLAY_VALUES.filter(v => !panel.isPatternDecorator(v.id)));
+  assert.ok(panel.PATTERN_DECORATORS.every(id => panel.loadDisplayPanelConfig().some(v => v.id === id)), 'an old stored configuration gains both decorators');
+  // ... and one stored while the row elements were in Station Pattern has them in Row Pattern only
+  const old = JSON.parse(JSON.stringify(panel.DEFAULT_DISPLAY_VALUES.filter(v => v.id !== 'row-pattern')));
+  old.find(v => v.id === 'station-pattern').checkboxes.push(...JSON.parse(JSON.stringify(rows.checkboxes)));
   store.x4_module_display_panel_config = JSON.stringify(old);
-  assert.ok(panel.loadDisplayPanelConfig().find(v => v.id === 'station-pattern').checkboxes.some(c => c.id === 'pattern-linear'), 'an old stored decorator gains Linear Rows');
-  // The pattern elements combine; a Layout Mode element and a pattern element replace each other
+  const loaded = panel.loadDisplayPanelConfig();
+  assert.deepStrictEqual(loaded.find(v => v.id === 'station-pattern').checkboxes.map(c => c.id), dec.checkboxes.map(c => c.id), 'the row elements leave Station Pattern');
+  assert.deepStrictEqual(loaded.find(v => v.id === 'row-pattern').checkboxes.map(c => c.id), ['pattern-linear', 'pattern-linear-fresh'], 'and are in Row Pattern');
+  // The radial elements combine; a Layout Mode element and a pattern element replace each other
   panel.clearActionableElements();
   panel.addActionableElement('station-pattern', 0);
   panel.addActionableElement('station-pattern', 1);
@@ -205,18 +231,23 @@ console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m and r
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.decoratorId), ['layout-mode'], 'a Layout Mode element replaces the patterns');
   panel.addActionableElement('station-pattern', 3);
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-ring'], 'a pattern replaces the Layout Mode element');
-  // Linear Rows and the radial patterns replace each other
-  panel.addActionableElement('station-pattern', 4);
+  // A row element and the radial patterns replace each other; so do the two row elements
+  panel.addActionableElement('row-pattern', 0);
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-linear'], 'Linear Rows replaces the radial patterns');
   panel.addActionableElement('station-pattern', 0);
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-spokes'], 'a radial pattern replaces Linear Rows');
-  panel.clearActionableElements();
-  panel.addActionableElement('station-pattern', 3);
-  // The element's label comes from the viewer's patterns
+  panel.addActionableElement('row-pattern', 1);
+  assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-linear-fresh'], 'Fresh Rows replaces the radial patterns');
+  panel.addActionableElement('row-pattern', 0);
+  assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-linear'], 'and Linear Rows replaces Fresh Rows');
+  panel.addActionableElement('layout-mode', 0);
+  assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.decoratorId), ['layout-mode'], 'a Layout Mode element replaces a row element');
+  // The elements' labels come from the viewer's patterns
   const viewer = { getStationPatterns: () => p };
-  assert.deepStrictEqual(panel.getStationPatternDetail('pattern-ring', viewer), { present: true, text: describeStationPatterns(p).ring });
+  assert.deepStrictEqual(panel.getStationPatternDetail('pattern-ring', viewer), { present: true, text: describeStationPatterns(p).ring, defaultsFrom: 'A600' });
+  assert.strictEqual(panel.getStationPatternDetail('pattern-linear-fresh', viewer).defaultsFrom, 'Prod Max', 'rows a blueprint lacks take Prod Max\'s values');
   panel.clearActionableElements();
 }
-console.log('  ✓ Station Pattern decorator: five elements (the radial four combine, Linear Rows alone), one layout at a time with Layout Mode, labels from the blueprint');
+console.log('  ✓ Station Pattern decorator (the radial four, combining) and Row Pattern (Linear Rows, Fresh Rows): one layout at a time, labels from the blueprint');
 
 console.log('✓ Verified: station patterns detected from the blueprint and laid out from them.');
