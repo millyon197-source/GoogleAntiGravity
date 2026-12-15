@@ -42,7 +42,7 @@ console.log('✓ Verified: Rotate checkbox removed from main viewer screen.');
 // 2. Verify Decorator Palette under Layout no longer contains Order of Layout
 assert.strictEqual(DEFAULT_DISPLAY_VALUES.some(v => v.id === 'order-of-layout'), false,
   'Order of Layout should be removed from Decorator Palette (DEFAULT_DISPLAY_VALUES)');
-assert.strictEqual(DEFAULT_DISPLAY_VALUES.length, 7, 'Decorator Palette should have 7 items (with Station Pattern and Row Pattern)');
+assert.strictEqual(DEFAULT_DISPLAY_VALUES.length, 7, 'Decorator Palette should have 7 items (with Radial Pattern and Row Pattern)');
 console.log('✓ Verified: Order of Layout removed from Decorator Palette.');
 
 // 3. Verify Default state of Blueprint is active (true)

@@ -2,7 +2,7 @@
  * Station patterns: what a blueprint's layout is made of, measured from the blueprint, and a layout
  * that builds a station from them.
  *
- * Five patterns (the Station Pattern decorator's elements):
+ * Five patterns (the Radial Pattern decorator's four, and the Row Pattern decorator's rows):
  *  - spokes:   the base frame (structure, dock areas) on radial spokes around a vertical axis, with
  *              the piers at the spoke ends (e.g. A600: 8 spokes, 45° apart, every 800 m)
  *  - helix:    a central column of habitats, one per level, each level turned a little further
@@ -295,11 +295,11 @@ export function describeStationPatterns(p) {
   const layer = (c, word) => { const L = l.layers?.[c]; if (!L) return null; const at = [L.above != null ? `${r(L.above)} m above` : null, L.below != null ? `${r(-L.below)} m below` : null].filter(Boolean).join(' and '); return at ? `${word} ${at}` : null; };
   const layers = [layer('habitation', 'habitats'), layer('production', 'production')].filter(Boolean).join(', ');
   return {
-    linear: l.present ? `${l.inRows} of ${l.total} modules in ${l.rows} rows, every ${r(l.step)} m${layers ? `; ${layers} the spine` : ''}` : `not in the blueprint (uses rows every ${r(l.step)} m${layers ? `, ${layers} the spine` : ''})`,
-    spokes: s.present ? `${s.count} spokes, ${r(s.angleStep)}° apart, every ${r(s.step)} m; piers ${r(s.pierGap)} m past the ends` : `not in the blueprint (uses ${s.count} × ${r(s.angleStep)}°, ${r(s.step)} m)`,
-    helix: h.present ? `${h.levels} levels ${r(h.levelHeight)} m apart, ${+h.twist.toFixed(1)}° per level; ${h.arms} arm${h.arms === 1 ? '' : 's'} of ${h.perArm}, ${r(h.armPitch)} m apart` : `not in the blueprint (uses ${+h.twist.toFixed(1)}° per ${r(h.levelHeight)} m level)`,
-    symmetry: y.present ? `${y.order === 4 ? 'quarter' : 'half'} turn about the axis: ${y.total - y.outliers.length} of ${y.total} modules${y.outliers.length ? ` (no partner: #${y.outliers.join(', #')})` : ''}` : `not in the blueprint (uses a ${y.order === 4 ? 'quarter' : 'half'} turn)`,
-    ring: g.present ? `${g.count + (g.centre ? 1 : 0)} storage ${r(g.drop)} m below the docks, ring of ${g.count} at ${r(g.radius)} m` : `not in the blueprint (uses ${g.count} at ${r(g.radius)} m, ${r(g.drop)} m below)`
+    linear: l.present ? `${l.inRows} of ${l.total} modules in ${l.rows} rows, every ${r(l.step)} m${layers ? `; ${layers} the spine` : ''}` : `not seen (uses rows every ${r(l.step)} m${layers ? `, ${layers} the spine` : ''})`,
+    spokes: s.present ? `${s.count} spokes, ${r(s.angleStep)}° apart, every ${r(s.step)} m; piers ${r(s.pierGap)} m past the ends` : `not seen (uses ${s.count} × ${r(s.angleStep)}°, ${r(s.step)} m)`,
+    helix: h.present ? `${h.levels} levels ${r(h.levelHeight)} m apart, ${+h.twist.toFixed(1)}° per level; ${h.arms} arm${h.arms === 1 ? '' : 's'} of ${h.perArm}, ${r(h.armPitch)} m apart` : `not seen (uses ${+h.twist.toFixed(1)}° per ${r(h.levelHeight)} m level)`,
+    symmetry: y.present ? `${y.order === 4 ? 'quarter' : 'half'} turn about the axis: ${y.total - y.outliers.length} of ${y.total} modules${y.outliers.length ? ` (no partner: #${y.outliers.join(', #')})` : ''}` : `not seen (uses a ${y.order === 4 ? 'quarter' : 'half'} turn)`,
+    ring: g.present ? `${g.count + (g.centre ? 1 : 0)} storage ${r(g.drop)} m below the docks, ring of ${g.count} at ${r(g.radius)} m` : `not seen (uses ${g.count} at ${r(g.radius)} m, ${r(g.drop)} m below)`
   };
 }
 

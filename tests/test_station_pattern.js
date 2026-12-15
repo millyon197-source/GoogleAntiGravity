@@ -99,7 +99,8 @@ console.log('  ✓ Turning a pattern off changes only its part: twist → column
   assert.ok(!q.spokes.present && !q.helix.present && !q.ring.present, 'A390 has no spokes, twist or ring');
   assert.strictEqual(q.spokes.count, DEFAULT_STATION_PATTERN.spokes.count, 'A600\'s values where the blueprint lacks a pattern');
   assert.strictEqual(q.helix.twist, DEFAULT_STATION_PATTERN.helix.twist);
-  assert.ok(/not in the blueprint/.test(describeStationPatterns(q).spokes), 'the label says so');
+  assert.ok(/^not seen/.test(describeStationPatterns(q).spokes), 'the label says so');
+assert.ok(Object.values(describeStationPatterns(q)).every(t => !/^not/.test(t) || /^not seen \(uses /.test(t)), 'every missing pattern reads "not seen"');
   const o = placeStationPattern(plan, q, ALL);
   assert.strictEqual(o.size, plan.length, 'every module placed');
   const spots = new Set([...o.values()].map(v => `${Math.round(v.x)},${Math.round(v.y)},${Math.round(v.z)}`));
@@ -201,12 +202,13 @@ console.log('  ✓ Big plans: the column stops at maxHeight, the frame at maxRad
 }
 console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m, rebuilt as it was or (Fresh Rows) as new rows; A600 laid out as rows without overlaps');
 
-// --- 7. The Station Pattern and Row Pattern decorators in the Layout panel ---
+// --- 7. The Radial Pattern and Row Pattern decorators in the Layout panel ---
 {
   const store = {};
   globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; }, clear: () => {} };
   const panel = await import('../src/module-display-panel.js');
   const dec = panel.DEFAULT_DISPLAY_VALUES.find(v => v.id === 'station-pattern');
+  assert.strictEqual(dec.name, 'Radial Pattern', 'the radial decorator is named Radial Pattern');
   assert.deepStrictEqual(dec.checkboxes.map(c => c.name), ['Radial Spokes', 'Helical Twist', 'Point Symmetry', 'Below-Dock Ring']);
   assert.deepStrictEqual(dec.checkboxes.map(c => panel.stationPatternKeyOf(c.behaviorKey)), ['spokes', 'helix', 'symmetry', 'ring']);
   const rows = panel.DEFAULT_DISPLAY_VALUES.find(v => v.id === 'row-pattern');
@@ -215,12 +217,15 @@ console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m, rebu
   // A configuration stored before the decorators existed gets them
   store.x4_module_display_panel_config = JSON.stringify(panel.DEFAULT_DISPLAY_VALUES.filter(v => !panel.isPatternDecorator(v.id)));
   assert.ok(panel.PATTERN_DECORATORS.every(id => panel.loadDisplayPanelConfig().some(v => v.id === id)), 'an old stored configuration gains both decorators');
-  // ... and one stored while the row elements were in Station Pattern has them in Row Pattern only
+  // ... and one stored while the row elements were in Station Pattern has them in Row Pattern only,
+  // and the decorator renamed
   const old = JSON.parse(JSON.stringify(panel.DEFAULT_DISPLAY_VALUES.filter(v => v.id !== 'row-pattern')));
   old.find(v => v.id === 'station-pattern').checkboxes.push(...JSON.parse(JSON.stringify(rows.checkboxes)));
+  old.find(v => v.id === 'station-pattern').name = 'Station Pattern';
   store.x4_module_display_panel_config = JSON.stringify(old);
   const loaded = panel.loadDisplayPanelConfig();
   assert.deepStrictEqual(loaded.find(v => v.id === 'station-pattern').checkboxes.map(c => c.id), dec.checkboxes.map(c => c.id), 'the row elements leave Station Pattern');
+  assert.strictEqual(loaded.find(v => v.id === 'station-pattern').name, 'Radial Pattern', 'a stored Station Pattern is renamed Radial Pattern');
   assert.deepStrictEqual(loaded.find(v => v.id === 'row-pattern').checkboxes.map(c => c.id), ['pattern-linear', 'pattern-linear-fresh'], 'and are in Row Pattern');
   // The radial elements combine; a Layout Mode element and a pattern element replace each other
   panel.clearActionableElements();
@@ -248,6 +253,6 @@ console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m, rebu
   assert.strictEqual(panel.getStationPatternDetail('pattern-linear-fresh', viewer).defaultsFrom, 'Prod Max', 'rows a blueprint lacks take Prod Max\'s values');
   panel.clearActionableElements();
 }
-console.log('  ✓ Station Pattern decorator (the radial four, combining) and Row Pattern (Linear Rows, Fresh Rows): one layout at a time, labels from the blueprint');
+console.log('  ✓ Radial Pattern decorator (the radial four, combining) and Row Pattern (Linear Rows, Fresh Rows): one layout at a time, labels from the blueprint ("not seen" where it lacks one)');
 
 console.log('✓ Verified: station patterns detected from the blueprint and laid out from them.');

@@ -121,7 +121,7 @@ export const DEFAULT_DISPLAY_VALUES = [
     // A layout built from the loaded blueprint's patterns (station-pattern.js), each element one
     // pattern; the values come from the blueprint, or A600's where the blueprint lacks the pattern
     id: 'station-pattern',
-    name: 'Station Pattern',
+    name: 'Radial Pattern',
     checkboxes: [
       { id: 'pattern-spokes', name: 'Radial Spokes', isDefault: false, checked: false, behaviorKey: 'pattern-spokes' },
       { id: 'pattern-helix', name: 'Helical Twist', isDefault: false, checked: false, behaviorKey: 'pattern-helix' },
@@ -131,7 +131,7 @@ export const DEFAULT_DISPLAY_VALUES = [
   },
   {
     // The rows layout (station-pattern.js' linear pattern): the station in straight rows. Each
-    // element is a layout of its own, and replaces the Station Pattern elements (and the other way
+    // element is a layout of its own, and replaces the Radial Pattern elements (and the other way
     // round); the values come from the blueprint's rows, or Prod Max's where it has none
     id: 'row-pattern',
     name: 'Row Pattern',
@@ -144,11 +144,11 @@ export const DEFAULT_DISPLAY_VALUES = [
   }
 ];
 
-/** The decorators whose elements make the station-pattern layout: Station Pattern and Row Pattern. */
+/** The decorators whose elements make the station-pattern layout: Radial Pattern and Row Pattern. */
 export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern']);
 export const isPatternDecorator = (decoratorId) => PATTERN_DECORATORS.includes(decoratorId);
 
-/** Which detected pattern (describeStationPatterns' key) a Station Pattern element stands for. */
+/** Which detected pattern (describeStationPatterns' key) a Radial or Row Pattern element stands for. */
 export function stationPatternKeyOf(elementIdOrKey) {
   const k = String(elementIdOrKey || '').toLowerCase();
   if (k.includes('linear')) return 'linear';
@@ -160,7 +160,7 @@ export function stationPatternKeyOf(elementIdOrKey) {
 }
 
 /**
- * Which layout a Station Pattern element belongs to: 'radial' (the four that combine), 'linear'
+ * Which layout a Radial or Row Pattern element belongs to: 'radial' (the four that combine), 'linear'
  * (Linear Rows) or 'fresh' (Fresh Rows). Elements of different layouts replace each other.
  */
 export function stationPatternLayoutOf(elementIdOrKey) {
@@ -171,7 +171,7 @@ export function stationPatternLayoutOf(elementIdOrKey) {
 }
 
 /**
- * What the loaded blueprint has of a Station Pattern element's pattern, for its label.
+ * What the loaded blueprint has of a Radial or Row Pattern element's pattern, for its label.
  * @returns {{ present: boolean, text: string }|null} null without a viewer or plan
  */
 export function getStationPatternDetail(elementIdOrKey, viewer = activeViewerInstance) {
@@ -328,7 +328,7 @@ export function detectElementConflicts(candidate, existingElements = activeActio
       }
     }
 
-    // 4. One layout at a time: a Station Pattern element and a Layout Mode element replace each other
+    // 4. One layout at a time: a Radial or Row Pattern element and a Layout Mode element replace each other
     if ((isPatternDecorator(candidate.decoratorId) && existing.decoratorId === 'layout-mode') ||
         (candidate.decoratorId === 'layout-mode' && isPatternDecorator(existing.decoratorId))) {
       conflicts.push(existing);
@@ -966,13 +966,14 @@ export function loadDisplayPanelConfig() {
         }
       }
 
-      // A stored configuration from before the Station Pattern decorator gets it
+      // A stored configuration from before the Radial Pattern decorator (once Station Pattern) gets it
       // (and the Row Pattern decorator; each with its elements as they are now: the row elements
-      // were briefly in Station Pattern)
+      // were briefly in it), and named as now: Station Pattern is Radial Pattern
       for (const id of PATTERN_DECORATORS) {
         const def = DEFAULT_DISPLAY_VALUES.find(v => v.id === id);
         const stored = parsed.find(v => v.id === id);
         if (!stored) { parsed.push(JSON.parse(JSON.stringify(def))); continue; }
+        stored.name = def.name;
         if (!Array.isArray(stored.checkboxes)) stored.checkboxes = [];
         stored.checkboxes = stored.checkboxes.filter(c => def.checkboxes.some(d => d.id === c.id));
         for (const cb of def.checkboxes) if (!stored.checkboxes.some(c => c.id === cb.id)) stored.checkboxes.push(JSON.parse(JSON.stringify(cb)));
@@ -1103,7 +1104,7 @@ export function saveDisplayPanelConfig() {
 export function setAllPillsToDefault(displayValuesArray = displayValues) {
   if (!Array.isArray(displayValuesArray)) return;
   displayValuesArray.forEach(row => {
-    // The layouts (Layout Mode, Station Pattern, Row Pattern) have no default: all unchecked
+    // The layouts (Layout Mode, Radial Pattern, Row Pattern) have no default: all unchecked
     if (row.id === 'layout-mode' || isPatternDecorator(row.id)) {
       if (Array.isArray(row.checkboxes)) {
         row.checkboxes.forEach(cb => { cb.checked = false; });
@@ -4856,7 +4857,8 @@ export function createActionableElementCard(item, activeIndex, totalActive) {
   elementBadge.textContent = item.elementName;
   if (isPatternDecorator(item.decoratorId)) {
     const detail = getStationPatternDetail(item.behaviorKey || item.elementId);
-    if (detail) elementBadge.title = `${detail.present ? 'In the blueprint' : `Not in the blueprint, ${detail.defaultsFrom} values`}: ${detail.text}`;
+    // (seen: what the blueprint has; not seen: "Not seen (uses …), A600's values")
+    if (detail) elementBadge.title = detail.present ? `Seen in the blueprint: ${detail.text}` : `${detail.text.charAt(0).toUpperCase()}${detail.text.slice(1)}, ${detail.defaultsFrom}'s values`;
   }
   titleGroup.appendChild(elementBadge);
 
@@ -5532,15 +5534,15 @@ export function renderDisplayPanel() {
         nameSpan.textContent = cb.name;
         itemEl.appendChild(nameSpan);
 
-        // Station Pattern: what the loaded blueprint has of this pattern
+        // Radial / Row Pattern: what the loaded blueprint has of this pattern
         if (isPatternDecorator(val.id)) {
           const detail = getStationPatternDetail(cb.behaviorKey || cb.id);
           if (detail) {
             const tag = document.createElement('span');
             tag.className = `station-pattern-detail ${detail.present ? 'is-present' : 'is-absent'}`;
-            tag.textContent = detail.present ? 'in blueprint' : `${detail.defaultsFrom} values`;
+            tag.textContent = detail.present ? 'in blueprint' : 'not seen';
             itemEl.appendChild(tag);
-            itemEl.title = `${cb.name}: ${detail.text}\n${itemEl.title}`;
+            itemEl.title = `${cb.name}: ${detail.text}${detail.present ? '' : `, ${detail.defaultsFrom}'s values`}\n${itemEl.title}`;
           }
         }
 
