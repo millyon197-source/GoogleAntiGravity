@@ -265,30 +265,33 @@ const H = panel.PIER_CLAMP_TUNNEL_HALF;
   console.log('  ✓ every pier has its zones: tilted ones tilt with it, ones outside the plot keep one zone length');
 }
 
-// 2. Blockers move out, also one snapped to the pier; a snapped module off the tunnels stays
+// 2. Blockers move out; a module the plan connects to the pier (its mount, isPierMount) stays, in its
+// tunnel too; a module off the tunnels stays
 {
   const pier = makePier(1, [2000, 0, 0]);
   const inFront = makeModule(2, 'hab_arg_l_01_macro', [600, 400, 600], [6000, 0, 0]);   // between the prongs and the wall
   const onProngs = makeModule(3, 'storage_arg_l_liquid_01_macro', [500, 500, 500], [2600, 0, 0]); // on the prongs
   const attached = makeModule(4, 'struct_arg_base_01_macro', [400, 400, 400], [2000, 300, 0]); // snapped on top of the pier
   const behind = makeModule(5, 'prod_gen_energycells_macro', [800, 400, 1500], [-3000, 0, 0]); // behind the pier: not in the way
-  const snappedInTunnel = makeModule(6, 'struct_arg_base_01_macro', [400, 400, 400], [4500, 0, 0]); // snapped, but in the clamp's tunnel
+  const snappedInTunnel = makeModule(6, 'struct_arg_base_01_macro', [400, 400, 400], [4500, 0, 0]); // the pier's mount, in the clamp's tunnel
   const v = makeViewer([pier, inFront, onProngs, attached, behind, snappedInTunnel], { 4: 1, 6: 1 });
-  const before = { attached: attached.position.clone(), behind: behind.position.clone() };
+  const before = { attached: attached.position.clone(), behind: behind.position.clone(), mount: snappedInTunnel.position.clone() };
   const moves = panel.clearPierProngCorridors(v.modulesGroup.children, panel.getPlotBoundingBox(PLOT), v, { gap: GAP });
-  assert.ok(moves >= 3, `blocking modules moved (${moves})`);
-  assertClear(v, 'blockers');
+  assert.ok(moves >= 2, `blocking modules moved (${moves})`);
+  assert.ok(snappedInTunnel.position.equals(before.mount), 'the pier\'s mount stays, in its tunnel too');
+  // (the mount is the one module allowed in the pier's zones)
+  assertClear(v, 'blockers', new Set([6]));
   assert.ok(attached.position.equals(before.attached), 'module snapped to the pier stays');
   assert.ok(behind.position.equals(before.behind), 'module behind the pier stays');
   assert.strictEqual(v.checkPlotBoundViolations(), false, 'moved modules stay inside the plot');
-  for (const m of [inFront, onProngs, snappedInTunnel]) {
+  for (const m of [inFront, onProngs]) {
     for (const o of v.modulesGroup.children) {
       if (o !== m) assert.ok(!overlaps(v.getModuleWorldBoundingBox(m), v.getModuleWorldBoundingBox(o)), `moved #${m.userData.index} not onto #${o.userData.index}`);
     }
   }
   const pm = v.currentPlan.modules.find(m => m.index === 2);
   assert.deepStrictEqual([pm.position.x, pm.position.y, pm.position.z], [Math.round(inFront.position.x), Math.round(inFront.position.y), Math.round(-inFront.position.z)], 'plan position synced');
-  console.log('  ✓ modules in front of or on the prongs move out; snapped ones too; modules off the tunnels stay');
+  console.log('  ✓ modules in front of or on the prongs move out; the pier\'s mount and modules off the tunnels stay');
 }
 
 // 2b. A crowded plot: no straight move gets a module out of a zone (walls of modules on both sides,
@@ -353,14 +356,20 @@ const H = panel.PIER_CLAMP_TUNNEL_HALF;
   console.log('  ✓ piers clear of each other\'s prongs, also when two share one place');
 }
 
-// 3b. No pier BB overlaps into any module: a module snapped to the pier but inside its box moves out;
-// a pier on a fixed module moves itself
+// 3b. No pier BB overlaps into any module: a module inside a pier's box moves out, but not the pier's
+// mount (the module the plan connects it to, isPierMount); a pier on a fixed module moves itself
 {
   const pier = makePier(1, [2000, 0, 0]);
-  const snappedInside = makeModule(2, 'struct_arg_base_01_macro', [400, 400, 400], [2600, 0, 0]);
-  const v = makeViewer([pier, snappedInside], { 2: 1 });
+  const inside = makeModule(2, 'struct_arg_base_01_macro', [400, 400, 400], [2600, 0, 0]);
+  const v = makeViewer([pier, inside]);
   panel.clearPierProngCorridors(v.modulesGroup.children, panel.getPlotBoundingBox(PLOT), v, { gap: GAP });
-  assertNoPierOverlap(v, 'snapped module inside the pier');
+  assertNoPierOverlap(v, 'module inside the pier');
+  const pierM = makePier(1, [2000, 0, 0]);
+  const mount = makeModule(2, 'struct_arg_base_01_macro', [400, 400, 400], [2600, 0, 0]);
+  const vm = makeViewer([pierM, mount], { 2: 1 });
+  const mountAt = mount.position.clone(), pierMAt = pierM.position.clone();
+  panel.clearPierProngCorridors(vm.modulesGroup.children, panel.getPlotBoundingBox(PLOT), vm, { gap: GAP });
+  assert.ok(mount.position.equals(mountAt) && pierM.position.equals(pierMAt), 'the pier\'s mount stays inside its box, and the pier stays');
 
   const pier2 = makePier(1, [2000, 0, 0]);
   const fixed = makeModule(2, 'dockarea_arg_m_station_01_lowtech_macro', [400, 260, 400], [2500, 0, 0]);
