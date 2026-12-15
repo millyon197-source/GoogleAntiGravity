@@ -86,8 +86,10 @@ import {
   placeModulesAroundDocks,
   isDockOrPierModule,
   getPierClampTunnelShapes,
-  orientPierLanesOutward
+  orientPierLanesOutward,
+  getActiveActionableElements
 } from './module-display-panel.js';
+import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
 import PART_MAIN_OFFSETS from './part-main-offsets.json' with { type: 'json' };
 import TEXTURE_LOOKUPS from './texture-lookups.json' with { type: 'json' };
 import COMPONENT_OFFSETS from './component-offsets.json' with { type: 'json' };
@@ -5978,6 +5980,9 @@ export class StationViewer {
       case 'module-scope':
         this.applyScopeBehavior(key, val);
         break;
+      case 'station-pattern':
+        this.applyLayoutBehavior('pattern', 'Station Pattern');
+        break;
       default:
         this.applyCustomDisplayBehavior(valueId, key, val);
         break;
@@ -6018,6 +6023,16 @@ export class StationViewer {
     // layout; that placement settles the other modules around them and clears the pier zones itself
     // Docks follow the Docks-1 Orientation: the Perimeter placement when an option is checked, else
     // the Vertical level; either one settles the other modules around them and clears the zones
+    // The Station Pattern layout places the piers itself (at its spoke ends, turned as in the
+    // blueprint): only the pier zones are cleared and the mounts carried
+    if (this.lastLayoutArgs?.key === 'pattern') {
+      const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
+      for (const m of modules) if (m.userData) delete m.userData.perimeterStacked;
+      clearPierProngCorridors(modules, pb, this);
+      this.carryPierMounts();
+      this.updatePlotBoxViolations();
+      return;
+    }
     if (isDocks1Present() && modules.some(m => m && m.visible !== false && isDockOrPierModule(m))) {
       const perimeterSelections = getDocksPerimeterSelections();
       if (perimeterSelections.size > 0 && !perimeterSelections.has('clear')) applyDocksPerimeterPlacement(perimeterSelections, this);
@@ -6109,9 +6124,100 @@ export class StationViewer {
     return moved;
   }
 
+  /**
+   * The Station Pattern elements in the decorator pipeline, as placeStationPattern's features.
+   * @returns {{ spokes: boolean, helix: boolean, symmetry: boolean, ring: boolean, any: boolean }}
+   */
+  getStationPatternFeatures() {
+    const keys = (getActiveActionableElements() || []).filter(e => e.decoratorId === 'station-pattern').map(e => (e.behaviorKey || e.elementId || '').toLowerCase());
+    const f = {
+      spokes: keys.some(k => k.includes('spoke')),
+      helix: keys.some(k => k.includes('helix') || k.includes('twist')),
+      symmetry: keys.some(k => k.includes('symmetr')),
+      ring: keys.some(k => k.includes('ring'))
+    };
+    f.any = f.spokes || f.helix || f.symmetry || f.ring;
+    return f;
+  }
+
+  /**
+   * The loaded blueprint's patterns (detectStationPatterns), measured from every module's blueprint
+   * pose (userData originalPosition / originalRotation, in plan coordinates), so a layout does not
+   * change them. Cached per plan.
+   * @returns {object|null}
+   */
+  getStationPatterns() {
+    const mods = this.modulesGroup?.children || [];
+    if (mods.length === 0) return null;
+    if (this._stationPatterns && this._stationPatterns.plan === this.currentPlan && this._stationPatterns.count === mods.length) return this._stationPatterns.value;
+    const value = detectStationPatterns(mods.map(m => this.stationPatternItem(m)));
+    this._stationPatterns = { plan: this.currentPlan, count: mods.length, value };
+    return value;
+  }
+
+  /** A module as station-pattern.js takes it: blueprint pose in plan coordinates. */
+  stationPatternItem(m) {
+    const op = m.userData?.originalPosition || m.position;
+    const or = m.userData?.originalRotation || { yaw: 0, pitch: 0, roll: 0 };
+    return {
+      key: m,
+      index: m.userData?.index,
+      macro: m.userData?.macro || '',
+      category: getModuleCategory(m.userData?.macro || '') || 'structure',
+      isPier: isPierModule(m),
+      position: { x: op.x, y: op.y, z: -op.z },
+      rotation: { yaw: or.yaw || 0, pitch: or.pitch || 0, roll: or.roll || 0 }
+    };
+  }
+
+  /**
+   * The Station Pattern layout: placeStationPattern with the pipeline's pattern elements and the
+   * blueprint's patterns (A600's where the blueprint lacks one), the axis at the plot's middle and
+   * the station centred in its height. Returns false when no pattern element is in the pipeline.
+   */
+  placeStationPatternLayout() {
+    const modules = this.modulesGroup.children;
+    const features = this.getStationPatternFeatures();
+    if (!features.any || modules.length === 0) return false;
+    const patterns = this.getStationPatterns();
+    const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
+    const bb = getPlotBoundingBox(plotConfig);
+    const items = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
+    const halfSpan = Math.min(bb.maxX - bb.minX, bb.maxZ - bb.minZ) / 2;
+    const poses = placeStationPattern(items, patterns, features, {
+      gap: 50,
+      maxHeight: Math.max(2000, (bb.maxY - bb.minY) - (patterns.ring.drop || 0) - 2000),
+      maxRadius: Math.max(2000, halfSpan - 2000)
+    });
+    let minY = Infinity, maxY = -Infinity;
+    for (const it of items) {
+      const p = poses.get(it.key);
+      if (!p) continue;
+      const h = (it.size?.y || 0) / 2;
+      minY = Math.min(minY, p.y - h); maxY = Math.max(maxY, p.y + h);
+    }
+    const baseY = Number.isFinite(minY) ? bb.centerY - (minY + maxY) / 2 : bb.centerY;
+    for (const m of modules) {
+      const p = poses.get(m);
+      if (!p) continue;
+      // plan → scene: z is mirrored
+      m.position.set(bb.centerX + p.x, baseY + p.y, bb.centerZ - p.z);
+      m.rotation.copy(computeModuleGroupRotation(p.yaw, p.pitch, p.roll));
+      m.updateMatrixWorld(true);
+    }
+    return true;
+  }
+
   placeLayout(key, name, activeEntries = null) {
     const modules = this.modulesGroup.children;
     if (modules.length === 0) return;
+
+    if (key === 'pattern') {
+      this.lastLayoutArgs = { key, name, activeEntries };
+      if (this.placeStationPatternLayout()) return;
+      // No pattern element left in the pipeline: back to Category Clusters
+      key = 'clusters'; name = 'Category Clusters'; activeEntries = null;
+    }
 
     this.lastLayoutArgs = { key, name, activeEntries };
 
@@ -6555,6 +6661,7 @@ export class StationViewer {
     else if (lower.includes('prod')) targetCat = 'production';
     else if (lower.includes('hab')) targetCat = 'habitation';
     else if (lower.includes('defense') || lower.includes('defence')) targetCat = 'defence';
+    else if (lower.includes('struct')) targetCat = 'structure';
 
     if (targetCat) {
       this.highlightModulesByFilter(targetCat);

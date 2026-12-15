@@ -1,6 +1,7 @@
 import {
   DEFAULT_DISPLAY_VALUES,
   DEFAULT_ORDER_OF_LAYOUT,
+  LAYER_CATEGORIES,
   loadDisplayPanelConfig,
   examineFiveCheckboxes,
   renameCheckbox,
@@ -13,12 +14,13 @@ import {
 
 console.log('--- Testing Module Display Panel ---');
 
-// 1. Verify default values structure: each value has up to 5 checkboxes
+// 1. Verify default values structure: each value has up to 5 checkboxes (Layers: one per layer category)
 console.log(`Checking Default Values count: ${DEFAULT_DISPLAY_VALUES.length}`);
 for (const val of DEFAULT_DISPLAY_VALUES) {
   console.log(`Value "${val.name}" (${val.id}): ${val.checkboxes.length} checkboxes`);
-  if (val.checkboxes.length > 5) {
-    throw new Error(`Value ${val.name} has ${val.checkboxes.length} checkboxes (max 5 allowed)!`);
+  const max = val.id === 'layers' ? LAYER_CATEGORIES.length : 5;
+  if (val.checkboxes.length > max) {
+    throw new Error(`Value ${val.name} has ${val.checkboxes.length} checkboxes (max ${max} allowed)!`);
   }
   for (const cb of val.checkboxes) {
     if (!cb.name) throw new Error(`Checkbox missing name in ${val.name}`);
@@ -460,7 +462,7 @@ import('../src/module-display-panel.js').then(mod => {
   const currentDisplayValues = mod.DEFAULT_DISPLAY_VALUES;
   currentDisplayValues.forEach(row => {
     if (row.id === 'order-of-layout') return;
-    if (row.id === 'layout-mode') {
+    if (row.id === 'layout-mode' || row.id === 'station-pattern') {
       row.checkboxes.forEach((cb, idx) => {
         if (cb.checked) {
           throw new Error(`Row "${row.name}" checkbox ${idx} ("${cb.name}") should be unchecked in Blueprint mode`);

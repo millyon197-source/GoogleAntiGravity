@@ -7,6 +7,7 @@ import {
   getFriendlyName
 } from '@x4/catalog';
 import { PlotBounds, StationLayoutEngine } from '@x4/domain';
+import { describeStationPatterns } from '../packages/domain/src/services/station-pattern.js';
 import PIER_LANE_DIRECTIONS from './pier-lane-directions.json' with { type: 'json' };
 import PIER_CLAMPS from './pier-clamps.json' with { type: 'json' };
 
@@ -33,10 +34,10 @@ export const DEFAULT_PLOT_CONFIG = {
 };
 
 /**
- * Strictly only the five canonical layer categories.
- * No duplicates, only the five.
+ * Strictly only the canonical layer categories, no duplicates: the five module kinds plus
+ * Structure (the frame: connection, cross and vertical structures that the others hang on).
  */
-export const LAYER_CATEGORIES = ['Docks', 'Storage', 'Production', 'Habitats', 'Defense'];
+export const LAYER_CATEGORIES = ['Docks', 'Storage', 'Production', 'Habitats', 'Defense', 'Structure'];
 
 /**
  * Default Order of Layout configuration (backward-compatibility reference).
@@ -79,7 +80,8 @@ export const DEFAULT_DISPLAY_VALUES = [
       { id: 'layer-2', name: 'Storage-2', isDefault: false, checked: false, behaviorKey: 'layer-storage' },
       { id: 'layer-3', name: 'Production-3', isDefault: false, checked: false, behaviorKey: 'layer-production' },
       { id: 'layer-4', name: 'Habitats-4', isDefault: false, checked: false, behaviorKey: 'layer-habitats' },
-      { id: 'layer-5', name: 'Defense-5', isDefault: false, checked: false, behaviorKey: 'layer-defense' }
+      { id: 'layer-5', name: 'Defense-5', isDefault: false, checked: false, behaviorKey: 'layer-defense' },
+      { id: 'layer-6', name: 'Structure-6', isDefault: false, checked: false, behaviorKey: 'layer-structure' }
     ]
   },
   {
@@ -114,8 +116,41 @@ export const DEFAULT_DISPLAY_VALUES = [
       { id: 'scope-defense', name: 'Defense Modules', isDefault: false, checked: false, behaviorKey: 'scope-defense' },
       { id: 'scope-hab-store', name: 'Habitats & Storage', isDefault: false, checked: false, behaviorKey: 'scope-hab-store' }
     ]
+  },
+  {
+    // A layout built from the loaded blueprint's patterns (station-pattern.js), each element one
+    // pattern; the values come from the blueprint, or A600's where the blueprint lacks the pattern
+    id: 'station-pattern',
+    name: 'Station Pattern',
+    checkboxes: [
+      { id: 'pattern-spokes', name: 'Radial Spokes', isDefault: false, checked: false, behaviorKey: 'pattern-spokes' },
+      { id: 'pattern-helix', name: 'Helical Twist', isDefault: false, checked: false, behaviorKey: 'pattern-helix' },
+      { id: 'pattern-symmetry', name: 'Point Symmetry', isDefault: false, checked: false, behaviorKey: 'pattern-symmetry' },
+      { id: 'pattern-ring', name: 'Below-Dock Ring', isDefault: false, checked: false, behaviorKey: 'pattern-ring' }
+    ]
   }
 ];
+
+/** Which detected pattern (describeStationPatterns' key) a Station Pattern element stands for. */
+export function stationPatternKeyOf(elementIdOrKey) {
+  const k = String(elementIdOrKey || '').toLowerCase();
+  if (k.includes('spoke')) return 'spokes';
+  if (k.includes('helix') || k.includes('twist')) return 'helix';
+  if (k.includes('symmetr')) return 'symmetry';
+  if (k.includes('ring')) return 'ring';
+  return null;
+}
+
+/**
+ * What the loaded blueprint has of a Station Pattern element's pattern, for its label.
+ * @returns {{ present: boolean, text: string }|null} null without a viewer or plan
+ */
+export function getStationPatternDetail(elementIdOrKey, viewer = activeViewerInstance) {
+  const key = stationPatternKeyOf(elementIdOrKey);
+  const patterns = key && viewer && typeof viewer.getStationPatterns === 'function' ? viewer.getStationPatterns() : null;
+  if (!patterns) return null;
+  return { present: !!patterns[key]?.present, text: describeStationPatterns(patterns)[key] };
+}
 
 // Active in-memory state of display panel values and plot config
 let displayValues = loadDisplayPanelConfig();
@@ -263,14 +298,21 @@ export function detectElementConflicts(candidate, existingElements = activeActio
       }
     }
 
-    // 4. Cross-decorator conflict: Blueprint in order-of-layout conflicts with procedural layout-mode
+    // 4. One layout at a time: a Station Pattern element and a Layout Mode element replace each other
+    if ((candidate.decoratorId === 'station-pattern' && existing.decoratorId === 'layout-mode') ||
+        (candidate.decoratorId === 'layout-mode' && existing.decoratorId === 'station-pattern')) {
+      conflicts.push(existing);
+      reason = `"${candidate.elementName}" and "${existing.elementName}" are both layouts.`;
+    }
+
+    // 5. Cross-decorator conflict: Blueprint in order-of-layout conflicts with procedural layout-mode
     if (candidate.decoratorId === 'order-of-layout' && (candidate.elementId === 'layout-blueprint' || (candidate.elementName && candidate.elementName.toLowerCase().includes('blueprint')))) {
-      if (existing.decoratorId === 'layout-mode') {
+      if (existing.decoratorId === 'layout-mode' || existing.decoratorId === 'station-pattern') {
         conflicts.push(existing);
         reason = `Blueprint layout mode conflicts with procedural Layout Mode "${existing.elementName}".`;
       }
     }
-    if (candidate.decoratorId === 'layout-mode') {
+    if (candidate.decoratorId === 'layout-mode' || candidate.decoratorId === 'station-pattern') {
       if (existing.decoratorId === 'order-of-layout' && (existing.elementId === 'layout-blueprint' || (existing.elementName && existing.elementName.toLowerCase().includes('blueprint')))) {
         conflicts.push(existing);
         reason = `Procedural Layout Mode "${candidate.elementName}" conflicts with Blueprint order.`;
@@ -337,7 +379,7 @@ export function syncLayersToDisplayValues() {
   const remainingCats = LAYER_CATEGORIES.filter(c => !seenActive.has(c.toLowerCase()));
 
   // 3. Exactly the five categories in order: active evaluation order first, then remaining canonical defaults
-  const orderedCategories = [...activeCats, ...remainingCats].slice(0, 5);
+  const orderedCategories = [...activeCats, ...remainingCats].slice(0, LAYER_CATEGORIES.length);
 
   // 4. Construct the 5 unique checkboxes with zero duplicate names
   layersRow.checkboxes = orderedCategories.map((cat, idx) => {
@@ -887,6 +929,11 @@ export function loadDisplayPanelConfig() {
         }
       }
 
+      // A stored configuration from before the Station Pattern decorator gets it
+      if (!parsed.some(v => v.id === 'station-pattern')) {
+        parsed.push(JSON.parse(JSON.stringify(DEFAULT_DISPLAY_VALUES.find(v => v.id === 'station-pattern'))));
+      }
+
       // Ensure Layers row exists in parsed configuration
       const hasLayersRow = parsed.some(v => v.id === 'layers' || (v.name && v.name.trim().toLowerCase() === 'layers'));
       if (!hasLayersRow) {
@@ -951,7 +998,7 @@ export function loadDisplayPanelConfig() {
         // Fill in any missing categories from the canonical five
         for (const cat of LAYER_CATEGORIES) {
           const catLower = cat.toLowerCase();
-          if (!seenCats.has(catLower) && cleanCbs.length < 5) {
+          if (!seenCats.has(catLower) && cleanCbs.length < LAYER_CATEGORIES.length) {
             seenCats.add(catLower);
             cleanCbs.push({
               id: `layer-${cleanCbs.length + 1}`,
@@ -963,7 +1010,7 @@ export function loadDisplayPanelConfig() {
           }
         }
 
-        singleLayersRow.checkboxes = cleanCbs.slice(0, 5);
+        singleLayersRow.checkboxes = cleanCbs.slice(0, LAYER_CATEGORIES.length);
       }
 
       // 2. If multiple checkboxes (pills) with name "Layers" exist, remove the second one!
@@ -1012,7 +1059,8 @@ export function saveDisplayPanelConfig() {
 export function setAllPillsToDefault(displayValuesArray = displayValues) {
   if (!Array.isArray(displayValuesArray)) return;
   displayValuesArray.forEach(row => {
-    if (row.id === 'layout-mode') {
+    // The layouts (Layout Mode, Station Pattern) have no default: all unchecked
+    if (row.id === 'layout-mode' || row.id === 'station-pattern') {
       if (Array.isArray(row.checkboxes)) {
         row.checkboxes.forEach(cb => { cb.checked = false; });
       }
@@ -1127,7 +1175,14 @@ export function setBlueprintModeActive(active, viewer = null) {
     }
   } else {
     if (targetViewer && typeof targetViewer.applyLayoutBehavior === 'function') {
-      if (targetViewer.lastLayoutArgs && !targetViewer.lastLayoutArgs.key.includes('blueprint')) {
+      // The layout in the pipeline (Station Pattern, else a Layout Mode element) wins; else the last
+      // layout, else Category Clusters
+      const layoutMode = activeActionableElements.find(e => e.decoratorId === 'layout-mode');
+      if (activeActionableElements.some(e => e.decoratorId === 'station-pattern')) {
+        targetViewer.applyLayoutBehavior('pattern', 'Station Pattern');
+      } else if (layoutMode) {
+        targetViewer.applyLayoutBehavior(layoutMode.behaviorKey || layoutMode.elementId, layoutMode.elementName);
+      } else if (targetViewer.lastLayoutArgs && !targetViewer.lastLayoutArgs.key.includes('blueprint')) {
         targetViewer.applyLayoutBehavior(targetViewer.lastLayoutArgs.key, targetViewer.lastLayoutArgs.name, targetViewer.lastLayoutArgs.activeEntries);
       } else {
         targetViewer.applyLayoutBehavior('clusters', 'Category Clusters');
@@ -1320,7 +1375,7 @@ export function renameCheckbox(valueId, checkboxIndex, newName) {
       c.toLowerCase() === newName.trim().toLowerCase()
     );
     if (!match) {
-      console.warn(`[DisplayPanel] Invalid layer category "${newName}". Only the five are allowed: ${LAYER_CATEGORIES.join(', ')}`);
+      console.warn(`[DisplayPanel] Invalid layer category "${newName}". Only these are allowed: ${LAYER_CATEGORIES.join(', ')}`);
       return false;
     }
     const matchLower = match.toLowerCase();
@@ -1359,7 +1414,7 @@ export function renameCheckbox(valueId, checkboxIndex, newName) {
  */
 export function addCheckboxToValue(valueId, name = null) {
   if (valueId === 'layers') {
-    console.warn('[DisplayPanel] Layers strictly has only the five canonical categories. Additional elements cannot be added.');
+    console.warn('[DisplayPanel] Layers strictly has only the canonical categories. Additional elements cannot be added.');
     return false;
   }
   const valueObj = displayValues.find(v => v.id === valueId);
@@ -1392,7 +1447,7 @@ export function addCheckboxToValue(valueId, name = null) {
  */
 export function parseLayerCheckbox(cb, defaultIndex = 0) {
   const name = (cb.name || '').trim();
-  const match = name.match(/^(Docks|Storage|Production|Habitats|Defense)[-\s]*(\d+)/i);
+  const match = name.match(/^(Docks|Storage|Production|Habitats|Defense|Structure)[-\s]*(\d+)/i);
   if (match) {
     const canonical = LAYER_CATEGORIES.find(c => c.toLowerCase() === match[1].toLowerCase()) || match[1];
     return {
@@ -4755,6 +4810,10 @@ export function createActionableElementCard(item, activeIndex, totalActive) {
   const elementBadge = document.createElement('span');
   elementBadge.className = 'active-behavior-badge actionable-element-badge';
   elementBadge.textContent = item.elementName;
+  if (item.decoratorId === 'station-pattern') {
+    const detail = getStationPatternDetail(item.behaviorKey || item.elementId);
+    if (detail) elementBadge.title = `${detail.present ? 'In the blueprint' : 'Not in the blueprint, A600 values'}: ${detail.text}`;
+  }
   titleGroup.appendChild(elementBadge);
 
   // If item is Layers with layerNumber, show Evaluation Order badge
@@ -5428,6 +5487,18 @@ export function renderDisplayPanel() {
         const nameSpan = document.createElement('span');
         nameSpan.textContent = cb.name;
         itemEl.appendChild(nameSpan);
+
+        // Station Pattern: what the loaded blueprint has of this pattern
+        if (val.id === 'station-pattern') {
+          const detail = getStationPatternDetail(cb.behaviorKey || cb.id);
+          if (detail) {
+            const tag = document.createElement('span');
+            tag.className = `station-pattern-detail ${detail.present ? 'is-present' : 'is-absent'}`;
+            tag.textContent = detail.present ? 'in blueprint' : 'A600 values';
+            itemEl.appendChild(tag);
+            itemEl.title = `${cb.name}: ${detail.text}\n${itemEl.title}`;
+          }
+        }
 
         if (isSelected) {
           const checkIcon = document.createElement('span');

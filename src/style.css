@@ -3588,6 +3588,24 @@ body.sample-dragging-active {
   background: rgba(0, 245, 255, 0.08);
 }
 
+.station-pattern-detail {
+  font-size: 0.6rem;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.station-pattern-detail.is-present {
+  color: #7dffb0;
+  background: rgba(125, 255, 176, 0.12);
+}
+
+.station-pattern-detail.is-absent {
+  color: #9fb4c4;
+  background: rgba(159, 180, 196, 0.12);
+}
+
 .decorator-dropdown-check {
   font-size: 0.7rem;
   color: var(--neon-cyan);

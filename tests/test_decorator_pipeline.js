@@ -205,17 +205,17 @@ console.log('✓ Dropdown state helpers verified');
 
 // 11. Strictly "Only the five" and "No duplicate names" validation
 console.log('\n--- Testing Layers: Strictly Only the Five & No Duplicate Names ---');
-assert.strictEqual(LAYER_CATEGORIES.length, 5, 'Must be strictly only the five canonical categories');
-assert.deepStrictEqual(LAYER_CATEGORIES, ['Docks', 'Storage', 'Production', 'Habitats', 'Defense']);
+assert.strictEqual(LAYER_CATEGORIES.length, 6, 'Must be strictly only the six canonical categories');
+assert.deepStrictEqual(LAYER_CATEGORIES, ['Docks', 'Storage', 'Production', 'Habitats', 'Defense', 'Structure']);
 
 // Verify initial state has zero duplicate names in displayValues
 clearActionableElements();
 const layersCfgInitial = loadDisplayPanelConfig().find(v => v.id === 'layers');
 assert.ok(layersCfgInitial, 'Layers row must exist');
-assert.strictEqual(layersCfgInitial.checkboxes.length, 5, 'Must have strictly 5 checkboxes');
+assert.strictEqual(layersCfgInitial.checkboxes.length, 6, 'Must have strictly 6 checkboxes');
 const namesInitial = layersCfgInitial.checkboxes.map(cb => cb.name);
 const uniqueNamesInitial = new Set(namesInitial);
-assert.strictEqual(uniqueNamesInitial.size, 5, 'Initial checkboxes must have zero duplicate names');
+assert.strictEqual(uniqueNamesInitial.size, 6, 'Initial checkboxes must have zero duplicate names');
 
 // Add Habitats (index 3) first:
 const elemHabitats = addActionableElement('layers', 3);
@@ -225,15 +225,15 @@ assert.strictEqual(elemHabitats.elementName, 'Habitats-1');
 
 // Verify displayValues has zero duplicates after Habitats added
 const layersCfgAfterHab = loadDisplayPanelConfig().find(v => v.id === 'layers');
-assert.strictEqual(layersCfgAfterHab.checkboxes.length, 5);
+assert.strictEqual(layersCfgAfterHab.checkboxes.length, 6);
 const namesAfterHab = layersCfgAfterHab.checkboxes.map(cb => cb.name);
 const uniqueNamesAfterHab = new Set(namesAfterHab);
-assert.strictEqual(uniqueNamesAfterHab.size, 5, 'Checkboxes after adding Habitats must have zero duplicate names');
+assert.strictEqual(uniqueNamesAfterHab.size, 6, 'Checkboxes after adding Habitats must have zero duplicate names');
 assert.strictEqual(layersCfgAfterHab.checkboxes[0].name, 'Habitats-1', 'Active layer Habitats should be slot 1');
 
-// Verify all 5 categories are present once and only once across checkboxes:
+// Verify all 6 categories are present once and only once across checkboxes:
 const catsAfterHab = layersCfgAfterHab.checkboxes.map(cb => parseLayerCheckbox(cb).category);
-assert.strictEqual(new Set(catsAfterHab).size, 5, 'Every category must be present exactly once');
+assert.strictEqual(new Set(catsAfterHab).size, 6, 'Every category must be present exactly once');
 for (const cat of LAYER_CATEGORIES) {
   assert.ok(catsAfterHab.includes(cat), `Category "${cat}" must be present`);
 }
@@ -248,7 +248,7 @@ assert.strictEqual(elemDefense.elementName, 'Defense-2');
 // Verify displayValues has zero duplicate names after second addition:
 const layersCfgAfterDef = loadDisplayPanelConfig().find(v => v.id === 'layers');
 const namesAfterDef = layersCfgAfterDef.checkboxes.map(cb => cb.name);
-assert.strictEqual(new Set(namesAfterDef).size, 5, 'Must have zero duplicate names with two active layers');
+assert.strictEqual(new Set(namesAfterDef).size, 6, 'Must have zero duplicate names with two active layers');
 assert.strictEqual(layersCfgAfterDef.checkboxes[0].name, 'Habitats-1');
 assert.strictEqual(layersCfgAfterDef.checkboxes[1].name, 'Defense-2');
 
@@ -272,7 +272,7 @@ assert.strictEqual(activeCatSet.size, 2, 'No duplicate categories in active laye
 
 // Test addCheckboxToValue rejects adding extra checkboxes to Layers:
 const addCbResult = addCheckboxToValue('layers', 'ExtraLayer');
-assert.strictEqual(addCbResult, false, 'Cannot add beyond the five canonical categories');
+assert.strictEqual(addCbResult, false, 'Cannot add beyond the six canonical categories');
 
 // Test renameCheckbox rejects invalid category or duplicate category name in Layers:
 const invalidRename = renameCheckbox('layers', 0, 'InvalidCategory');
@@ -293,10 +293,10 @@ mockStorage['x4_module_display_panel_config'] = JSON.stringify([
   }
 ]);
 const sanitizedLoaded = loadDisplayPanelConfig().find(v => v.id === 'layers');
-assert.strictEqual(sanitizedLoaded.checkboxes.length, 5, 'Must sanitize to strictly 5 checkboxes');
+assert.strictEqual(sanitizedLoaded.checkboxes.length, 6, 'Must sanitize to strictly 6 checkboxes');
 const sanitizedCats = sanitizedLoaded.checkboxes.map(cb => parseLayerCheckbox(cb).category);
-assert.strictEqual(new Set(sanitizedCats).size, 5, 'Sanitized categories must have zero duplicates');
-assert.deepStrictEqual(new Set(sanitizedCats), new Set(LAYER_CATEGORIES), 'Must contain all 5 canonical categories');
+assert.strictEqual(new Set(sanitizedCats).size, 6, 'Sanitized categories must have zero duplicates');
+assert.deepStrictEqual(new Set(sanitizedCats), new Set(LAYER_CATEGORIES), 'Must contain all 6 canonical categories');
 
 clearActionableElements();
 console.log('✓ Layers Elements strictly maintained only the five canonical categories with zero duplicate names');
