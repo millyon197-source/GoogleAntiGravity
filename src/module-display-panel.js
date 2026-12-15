@@ -2818,6 +2818,120 @@ export function clearPierProngCorridors(modules, plotBounds, viewer = null, { ga
   return moves;
 }
 
+/**
+ * Moves each snap group (modules sharing userData.snapGroup) that reaches into a pier's exclusion
+ * zones (getPierProngCorridors) out of them as one rigid block: clearPierProngCorridors keeps snapped
+ * modules fixed, so a group dropped into a zone would otherwise stay there. The group takes the
+ * shortest sideways move (X or Z), else up or down, that clears every zone with each of its modules
+ * inside the plot and `gap` off every other module; in each direction it goes on past whatever is
+ * in the way. Failing that, the nearest free place on a 1 km grid across the plot. A group with no
+ * such move stays where it is. `shouldMove(members, piers)` (the piers whose zones it is in) picks
+ * the groups that give way, e.g. only a released group or one in a released pier's zones: for the
+ * others the pier moves instead (clearPierProngCorridors, with snapped modules fixed).
+ * @param {Array<object>} modules
+ * @param {object} plotBounds
+ * @param {object} [viewer]
+ * @param {{ gap?: number, shouldMove?: (members: Array<object>, piers: Array<object>) => boolean }} [options]
+ * @returns {number} how many groups moved
+ */
+export function clearSnapGroupsFromPierZones(modules, plotBounds, viewer = null, { gap = 15, shouldMove = () => true } = {}) {
+  const pb = plotBounds;
+  const visible = (modules || []).filter(m => m && m.visible !== false);
+  const piers = visible.filter(m => isPierModule(m));
+  if (piers.length === 0) return 0;
+  const groups = new Map();
+  for (const m of visible) {
+    const g = m.userData?.snapGroup;
+    if (g === undefined || isPierModule(m)) continue;
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(m);
+  }
+  if (groups.size === 0) return 0;
+  const eps = 1e-3;
+  const intersects = (a, b, margin = 0) =>
+    Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > eps - margin &&
+    Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > eps - margin &&
+    Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > eps - margin;
+  const shifted = (b, d) => ({
+    min: { x: b.min.x + d.x, y: b.min.y + d.y, z: b.min.z + d.z },
+    max: { x: b.max.x + d.x, y: b.max.y + d.y, z: b.max.z + d.z }
+  });
+  const inside = (b) => b.min.x >= pb.minX - 1e-6 && b.max.x <= pb.maxX + 1e-6 &&
+    b.min.y >= pb.minY - 1e-6 && b.max.y <= pb.maxY + 1e-6 &&
+    b.min.z >= pb.minZ - 1e-6 && b.max.z <= pb.maxZ + 1e-6;
+  const corridorPier = new Map();
+  for (const p of piers) for (const c of getPierProngCorridors(p, pb, viewer)) corridorPier.set(c, p);
+  const corridors = [...corridorPier.keys()];
+  const FREE_SPOT_STEP = 1000;
+  const along = (lo, hi) => { const n = Math.max(1, Math.floor((hi - lo) / FREE_SPOT_STEP)); return Array.from({ length: n + 1 }, (_, i) => lo + (hi - lo) * i / n); };
+  const lines = { x: along(pb.minX, pb.maxX), y: along(pb.minY, pb.maxY), z: along(pb.minZ, pb.maxZ) };
+
+  let moved = 0;
+  for (const members of groups.values()) {
+    const memberSet = new Set(members);
+    const boxes = members.map(m => moduleWorldBox(m, viewer));
+    // Other modules as they are now (groups moved before this one included)
+    const others = visible.filter(o => !memberSet.has(o)).map(o => ({ box: moduleWorldBox(o, viewer), margin: gap }));
+    const zones = corridors.map(c => ({ box: c, margin: 0 }));
+    // What each member would run into at offset d: [member index, obstacle box]
+    const hitsAt = (d) => {
+      const hit = [];
+      boxes.forEach((b, i) => {
+        const nb = shifted(b, d);
+        for (const o of zones) if (intersects(nb, o.box)) hit.push([i, o.box]);
+        for (const o of others) if (intersects(nb, o.box, o.margin)) hit.push([i, o.box]);
+      });
+      return hit;
+    };
+    const zero = { x: 0, y: 0, z: 0 };
+    const blocking = hitsAt(zero).filter(([i, o]) => corridors.includes(o));
+    if (blocking.length === 0) continue;
+    if (!shouldMove(members, [...new Set(blocking.map(([, o]) => corridorPier.get(o)))])) continue;
+    const sweep = (axis, sign) => {
+      const past = (list) => Math.max(...list.map(([i, o]) => {
+        const m = boxes[i];
+        return sign > 0 ? o.max[axis] + gap - m.min[axis] : m.max[axis] - (o.min[axis] - gap);
+      }));
+      let dist = past(blocking);
+      for (let step = 0; step < 64; step++) {
+        const d = { ...zero, [axis]: sign * dist };
+        if (!boxes.every(b => inside(shifted(b, d)))) return null;
+        const hit = hitsAt(d);
+        if (hit.length === 0) return d;
+        const next = past(hit);
+        if (!(next > dist + 1e-6)) return null;
+        dist = next;
+      }
+      return null;
+    };
+    const found = [];
+    for (const axis of ['x', 'z', 'y']) for (const sign of [1, -1]) { const d = sweep(axis, sign); if (d) found.push(d); }
+    // Sideways first, so the group keeps its level; the shortest move of each kind
+    found.sort((a, b) => ((a.y !== 0) - (b.y !== 0)) ||
+      (Math.abs(a.x) + Math.abs(a.y) + Math.abs(a.z)) - (Math.abs(b.x) + Math.abs(b.y) + Math.abs(b.z)));
+    let move = found[0];
+    if (!move) {
+      // The nearest grid place (its own coordinates count as grid lines too) where the whole group fits
+      const all = boxes.reduce((u, b) => ({
+        min: { x: Math.min(u.min.x, b.min.x), y: Math.min(u.min.y, b.min.y), z: Math.min(u.min.z, b.min.z) },
+        max: { x: Math.max(u.max.x, b.max.x), y: Math.max(u.max.y, b.max.y), z: Math.max(u.max.z, b.max.z) }
+      }));
+      const c = { x: (all.min.x + all.max.x) / 2, y: (all.min.y + all.max.y) / 2, z: (all.min.z + all.max.z) / 2 };
+      const ds = [];
+      for (const x of [c.x, ...lines.x]) for (const y of [c.y, ...lines.y]) for (const z of [c.z, ...lines.z]) ds.push({ x: x - c.x, y: y - c.y, z: z - c.z });
+      ds.sort((a, b) => (a.x * a.x + a.y * a.y + a.z * a.z) - (b.x * b.x + b.y * b.y + b.z * b.z));
+      move = ds.find(d => boxes.every(b => inside(shifted(b, d))) && hitsAt(d).length === 0) || null;
+    }
+    if (!move) continue;
+    for (const m of members) {
+      translateModule(m, move.x, move.y, move.z);
+      syncPlanPosition(m, viewer);
+    }
+    moved++;
+  }
+  return moved;
+}
+
 /** A dock module: a pier or a dock area (by category or macro). */
 export function isDockOrPierModule(mod) {
   if (!mod) return false;

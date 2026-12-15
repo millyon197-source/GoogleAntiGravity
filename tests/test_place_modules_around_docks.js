@@ -399,4 +399,78 @@ function checkClean(v, pb, label) {
   console.log('  ✓ Dock areas long side along their wall, none over another; Spread puts them on walls of their own');
 }
 
+// --- Test 13: a snap group released into a pier's zones moves out whole: every module leaves
+// the zones, the group keeps its shape, stays inside the plot and off the other modules ---
+{
+  const pier = makePier(0, [2000, 0, 0]);
+  const a = makeModule(1, 'prod_gen_energycells_macro', [400, 200, 400], [0, 0, 0]);
+  const b = makeModule(2, 'prod_gen_energycells_macro', [400, 200, 400], [400, 0, 0]);
+  const other = makeModule(3, 'struct_arg_base_01_macro', [300, 300, 300], [-6000, 0, 5000]);
+  for (const m of [a, b]) { m.userData.snapGroup = 0; m.userData.snapStationary = true; }
+  const v = makeViewer([pier, a, b, other]);
+  v.updatePlotBoxViolations = () => {};
+  v.getModuleInitialSize = (m) => m.userData.initialSize;
+  const pb = panel.getPlotBoundingBox(PLOT);
+  // Drop the group into the middle of one of the pier's prong tunnels
+  const tunnel = panel.getPierProngCorridors(pier, pb, v)[1];
+  const ab = wbox(v, a), bb = wbox(v, b);
+  const d = {
+    x: (tunnel.min.x + tunnel.max.x) / 2 - (ab.min.x + bb.max.x) / 2,
+    y: (tunnel.min.y + tunnel.max.y) / 2 - (ab.min.y + ab.max.y) / 2,
+    z: (tunnel.min.z + tunnel.max.z) / 2 - (ab.min.z + ab.max.z) / 2
+  };
+  for (const m of [a, b]) m.position.add(new THREE.Vector3(d.x, d.y, d.z));
+  v.modulesGroup.updateMatrixWorld(true);
+  const inZone = (m) => panel.getPierProngCorridors(pier, pb, v).some(c => overlaps(wbox(v, m), c));
+  assert.ok(inZone(a) && inZone(b), 'the group starts in a zone');
+  const shape = b.position.clone().sub(a.position);
+  const pierAt = pier.position.clone(), otherAt = other.position.clone();
+  const committed = [];
+  v.onMoveCommitted = (e) => committed.push(e);
+  v.clearPierZonesAfterRelease([a, b]);
+  assert.ok(!inZone(a) && !inZone(b), 'no module of the group is left in a zone');
+  assert.ok(b.position.clone().sub(a.position).distanceTo(shape) < 1.5, 'the group keeps its shape');
+  assert.ok(pier.position.distanceTo(pierAt) < 1 && other.position.distanceTo(otherAt) < 1, 'nothing else moved');
+  for (const m of [a, b]) assert.ok(!v.isModuleOutsidePlot(m, pb), 'the group is inside the plot');
+  assert.ok(!overlaps(wbox(v, a), wbox(v, other)) && !overlaps(wbox(v, b), wbox(v, other)), 'the group is off the other module');
+  assert.strictEqual(committed.length, 1, 'the move is one undo step');
+  assert.strictEqual(committed[0].type, 'group_move');
+  console.log('  ✓ A snap group released into a pier zone moves out whole, as one undo step');
+}
+
+// --- Test 13b: a pier released over a snap group stays put and the group moves out whole; a group
+// nobody released stays as it was and the pier in whose zones it sits gives way, as before ---
+for (const releasePier of [true, false]) {
+  const pier = makePier(0, [2000, 0, 0]);
+  const a = makeModule(1, 'prod_gen_energycells_macro', [400, 200, 400], [0, 0, 0]);
+  const b = makeModule(2, 'prod_gen_energycells_macro', [400, 200, 400], [400, 0, 0]);
+  const loose = makeModule(3, 'struct_arg_base_01_macro', [300, 300, 300], [-6000, 0, 5000]);
+  for (const m of [a, b]) { m.userData.snapGroup = 0; m.userData.snapStationary = true; }
+  const v = makeViewer([pier, a, b, loose]);
+  v.updatePlotBoxViolations = () => {};
+  v.getModuleInitialSize = (m) => m.userData.initialSize;
+  const pb = panel.getPlotBoundingBox(PLOT);
+  const tunnel = panel.getPierProngCorridors(pier, pb, v)[1];
+  const ab = wbox(v, a), bb = wbox(v, b);
+  const d = new THREE.Vector3(
+    (tunnel.min.x + tunnel.max.x) / 2 - (ab.min.x + bb.max.x) / 2,
+    (tunnel.min.y + tunnel.max.y) / 2 - (ab.min.y + ab.max.y) / 2,
+    (tunnel.min.z + tunnel.max.z) / 2 - (ab.min.z + ab.max.z) / 2);
+  for (const m of [a, b]) m.position.add(d);
+  v.modulesGroup.updateMatrixWorld(true);
+  const inZone = (m) => panel.getPierProngCorridors(pier, pb, v).some(c => overlaps(wbox(v, m), c));
+  const pierAt = pier.position.clone(), aAt = a.position.clone(), bAt = b.position.clone();
+  v.clearPierZonesAfterRelease(releasePier ? [pier] : [loose]);
+  assert.ok(!inZone(a) && !inZone(b), 'no module of the group is left in a zone');
+  if (releasePier) {
+    assert.ok(pier.position.distanceTo(pierAt) < 1, 'the released pier stays where it was put');
+    assert.ok(a.position.distanceTo(aAt) > 1, 'the group moved out of its zones');
+    assert.ok(b.position.clone().sub(a.position).distanceTo(bAt.clone().sub(aAt)) < 1.5, 'the group keeps its shape');
+  } else {
+    assert.ok(a.position.distanceTo(aAt) < 1 && b.position.distanceTo(bAt) < 1, 'a group nobody released stays');
+    assert.ok(pier.position.distanceTo(pierAt) > 1, 'the pier gives way to it');
+  }
+}
+console.log('  ✓ A pier released over a snap group stays and the group moves out; for any other group the pier gives way');
+
 console.log('✓ Verified: docks first, then the remaining modules placed with overlap checks against docks, pier zones and placed modules.');

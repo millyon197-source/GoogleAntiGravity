@@ -76,6 +76,7 @@ import {
   applyDocksPerimeterPlacement,
   keepModulesInsidePlot,
   clearPierProngCorridors,
+  clearSnapGroupsFromPierZones,
   getPierProngCorridors,
   separatePierZones,
   placeModulesAroundDocks,
@@ -2980,7 +2981,9 @@ export class StationViewer {
   /**
    * After a gizmo release: every module ends inside the plot BB and nothing is left in a pier's
    * exclusion zones. The released piers stay where they were put (anything in their zones moves
-   * out); a released module that landed in a zone moves out like any other (clearPierProngCorridors).
+   * out); a released module that landed in a zone moves out like any other (clearPierProngCorridors),
+   * and a released snap group in a zone, or one in a released pier's zones, moves out as one block
+   * (clearSnapGroupsFromPierZones); a pier gives way to any other group.
    * Then the plot is checked again: whatever reaches outside it (the released modules as one block,
    * others one by one) moves to the closest place inside, off any module it overlaps, and the zones
    * are cleared again, until nothing is outside (a few rounds at most). Moves made are synced to the
@@ -3021,6 +3024,12 @@ export class StationViewer {
     // Piers' zones apart first (the released and stacked ones stay), then nothing left in any zone
     if (hasPiers) separatePierZones(mods, pb, this, { isFixed: (m) => keep.has(m) || !!m.userData?.perimeterStacked });
     for (let round = 0; round < 4; round++) {
+      // A snap group released into a zone, or in a released pier's zones, moves out whole first:
+      // clearPierProngCorridors keeps snapped modules fixed, and a pier with a fixed module in its
+      // zones moves itself instead (as it still does for any other group)
+      if (hasPiers) clearSnapGroupsFromPierZones(mods, pb, this, {
+        shouldMove: (members, piers) => members.some(m => releasedSet.has(m)) || piers.some(p => keep.has(p))
+      });
       if (hasPiers) clearPierProngCorridors(mods, pb, this, { isFixed: (m) => keep.has(m) || !!m.userData?.perimeterStacked });
       this.modulesGroup.updateMatrixWorld(true);
       const outside = visible.filter(m => this.isModuleOutsidePlot(m, pb));
