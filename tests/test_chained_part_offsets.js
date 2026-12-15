@@ -15,7 +15,9 @@ const report = execFileSync(process.execPath, ['tools/generate-component-offsets
 const KEYS = [
   'prod_par_majasnails', 'prod_gen_refinedmetals', 'prod_gen_hullparts', 'radar_arg_dish_01',
   'dockingbay_arg_s_01', 'dockingbay_arg_s_01_lowtech', 'dockingbay_arg_s_01_hightech',
-  'dockingbay_arg_m_01', 'dockingbay_arg_m_01_lowtech', 'dockingbay_arg_m_01_hightech'
+  'dockingbay_arg_m_01', 'dockingbay_arg_m_01_lowtech', 'dockingbay_arg_m_01_hightech',
+  // the Boron refuel arms lacked their turn; the others held parent-relative chained parts
+  'prod_bor_bofu', 'prod_tel_teladianium', 'prod_gen_water', 'prod_gen_scrap_recycler'
 ];
 for (const key of KEYS) {
   const differing = report.split('\n').filter(l => l.startsWith(`  ~ ${key}/`));
