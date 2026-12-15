@@ -285,7 +285,10 @@ for (const bucket of Object.values(table)) {
       parts[partName] = toEntry(pos, quat);
 
       // Placed mesh centre must land where the XML puts the part's bounding-box centre
-      if (CHECK && !offsets[key] && conn.size) {
+      // Parts the loader never draws (collision volumes, bounding boxes, triggers, damage areas, e.g.
+      // the 49 collision boxes of landmarks_player_hq_01_research) are not checked
+      const hidden = /collision|bbox|boundingbox|bounding_box|geometryinvisible|damagearea|triggerpart/.test(partName);
+      if (CHECK && !offsets[key] && conn.size && !hidden) {
         const c = meshCenter(folderAbs, partName);
         if (c) {
           const placed = qRotate(quat, c).map((v, i) => v + pos[i] + groupShift[i]);
