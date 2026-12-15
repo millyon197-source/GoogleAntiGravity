@@ -25,12 +25,14 @@ const detailMOffset = habOffsets['detail_m_main'];
 assert.ok(Array.isArray(detailMOffset), 'detail_m_main offset must be an array');
 assert.strictEqual(detailMOffset.length, 7, 'detail_m_main offset must include 3 position and 4 quaternion values');
 
+// The XML connection turned by -90 degrees about Y, with its pivot (145.414, -86.97, 4.457) applied
+// and X mirrored. (A hand entry once held the mirror image of this: the same box, turned +90.)
 const [px, py, pz, qx, qy, qz, qw] = detailMOffset;
-assert.ok(Math.abs(px - (-4.45727)) < 0.001, `px should be approx -4.45727, got ${px}`);
+assert.ok(Math.abs(px - 4.457135) < 0.001, `px should be approx 4.457135, got ${px}`);
 assert.ok(Math.abs(py - (-86.97427)) < 0.001, `py should be approx -86.97427, got ${py}`);
-assert.ok(Math.abs(pz - (-145.414)) < 0.001, `pz should be approx -145.414, got ${pz}`);
+assert.ok(Math.abs(pz - 145.414) < 0.001, `pz should be approx 145.414, got ${pz}`);
 assert.ok(Math.abs(qx - 0) < 0.001, `qx should be 0, got ${qx}`);
-assert.ok(Math.abs(qy - 0.7071066) < 0.001, `qy should be approx 0.7071066, got ${qy}`);
+assert.ok(Math.abs(qy - (-0.7071066)) < 0.001, `qy should be approx -0.7071066, got ${qy}`);
 assert.ok(Math.abs(qz - 0) < 0.001, `qz should be 0, got ${qz}`);
 assert.ok(Math.abs(qw - (-0.7071069)) < 0.001, `qw should be approx -0.7071069, got ${qw}`);
 console.log('  ✓ [PASS] COMPONENT_OFFSETS has correct 7-element transform vector for detail_m_main');
