@@ -6137,9 +6137,10 @@ export class StationViewer {
       spokes: keys.some(k => k.includes('spoke')),
       helix: keys.some(k => k.includes('helix') || k.includes('twist')),
       symmetry: keys.some(k => k.includes('symmetr')),
-      ring: keys.some(k => k.includes('ring'))
+      ring: keys.some(k => k.includes('ring')),
+      linear: keys.some(k => k.includes('linear'))
     };
-    f.any = f.spokes || f.helix || f.symmetry || f.ring;
+    f.any = f.spokes || f.helix || f.symmetry || f.ring || f.linear;
     return f;
   }
 
@@ -6162,9 +6163,12 @@ export class StationViewer {
   stationPatternItem(m) {
     const op = m.userData?.originalPosition || m.position;
     const or = m.userData?.originalRotation || { yaw: 0, pitch: 0, roll: 0 };
+    const planMod = (this.currentPlan?.modules || []).find(pm => pm.index === m.userData?.index);
     return {
       key: m,
       index: m.userData?.index,
+      // (the module this one connects to in the plan: a pier's mount)
+      predecessor: planMod?.predecessor || null,
       macro: m.userData?.macro || '',
       category: getModuleCategory(m.userData?.macro || '') || 'structure',
       isPier: isPierModule(m),
@@ -6209,7 +6213,57 @@ export class StationViewer {
         this.stationPatternOverflow.push(m);
       }
     }
+    // Piers the layout placed (not the blueprint's): each one whose docking corridors are blocked,
+    // or that blocks another pier's, goes with its mount to the nearest spot where neither is so
+    this.stationPatternPiersMoved = this.clearLaidOutPierCorridors(modules.filter(m => poses.get(m)?.pierSlot && isPierModule(m)), bb);
     return true;
+  }
+
+  /**
+   * Moves each given pier, with its mount (isPierMount), to the nearest spot (500 m steps, the
+   * nearest first) where: both are inside the plot and overlap nothing else; none of the pier's
+   * docking corridors (getPierClampTunnelShapes) holds a module other than its own mount (or a pier
+   * piersIgnoreEachOther lets in); and neither is in another pier's corridor. A pier already clear
+   * stays; one with no such spot near enough stays where it was.
+   * @param {Array<object>} piers
+   * @param {object} pb the plot's bounding box
+   * @returns {number} how many piers moved
+   */
+  clearLaidOutPierCorridors(piers, pb) {
+    if (!piers.length) return 0;
+    const mods = this.modulesGroup.children.filter(m => m.visible !== false);
+    this.modulesGroup.updateMatrixWorld(true);
+    const hits = (a, b) => Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > 0.5 &&
+      Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > 0.5 && Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > 0.5;
+    const allPiers = mods.filter(m => isPierModule(m));
+    const mountOf = new Map(allPiers.map(p => [p, mods.find(m => isPierMount(m, p, this))]));
+    const lets = (m, pier) => m === pier || m === mountOf.get(pier) || isPierMount(m, pier, this) || (isPierModule(m) && piersIgnoreEachOther(m, pier));
+    const tunnels = new Map(allPiers.map(p => [p, getPierClampTunnelShapes(p, pb, this) || []]));
+    const blocks = (pier, boxes) => tunnels.get(pier).some(t => t.pieces.some(pc => boxes.some(([m, b]) => !lets(m, pier) && hits(pc, b))));
+    // the offsets to try, nearest first (sideways and up or down, within a few km)
+    const offsets = [];
+    for (let dx = -6000; dx <= 6000; dx += 500) for (let dz = -6000; dz <= 6000; dz += 500) for (let dy = -6000; dy <= 6000; dy += 500) offsets.push(new THREE.Vector3(dx, dy, dz));
+    offsets.sort((a, b) => a.length() - b.length());
+    let moved = 0;
+    for (const pier of piers) {
+      const group = [pier, mountOf.get(pier)].filter(Boolean);
+      const others = mods.filter(m => !group.includes(m)).map(m => [m, this.getModuleWorldBoundingBox(m)]);
+      const clear = () => {
+        const gb = group.map(m => [m, this.getModuleWorldBoundingBox(m)]);
+        if (gb.some(([m, b]) => this.isModuleOutsidePlot(m, pb, b))) return false;
+        if (gb.some(([, b]) => others.some(([o, ob]) => !lets(o, pier) && hits(b, ob)))) return false;
+        tunnels.set(pier, getPierClampTunnelShapes(pier, pb, this) || []);
+        if (blocks(pier, others)) return false;
+        return !allPiers.some(p => p !== pier && blocks(p, gb.filter(([m]) => !lets(m, p))));
+      };
+      if (clear()) continue;
+      const start = group.map(m => m.position.clone());
+      const moveBy = (d) => group.forEach((m, i) => { m.position.copy(start[i]).add(d); m.updateMatrixWorld(true); });
+      const spot = offsets.find(d => { moveBy(d); return clear(); });
+      if (spot) moved++;
+      else { moveBy(new THREE.Vector3()); tunnels.set(pier, getPierClampTunnelShapes(pier, pb, this) || []); }
+    }
+    return moved;
   }
 
   /**
@@ -6249,9 +6303,11 @@ export class StationViewer {
     const flexible = (m) => poses.get(m)?.flexible;
     const radial = (m) => Math.hypot(m.position.x - bb.centerX, m.position.z - bb.centerZ);
     const placed = modules.filter(m => !flexible(m)).map(m => boxes.get(m));
-    for (const m of modules.filter(flexible).sort((a, b) => radial(a) - radial(b))) {
-      const r = radial(m);
-      const u = r > 1 ? { x: (m.position.x - bb.centerX) / r, y: 0, z: (m.position.z - bb.centerZ) / r } : { x: 0, y: 1, z: 0 };
+    // (a pose may say which way and in what order: the rows layout slides across its rows)
+    const order = (m) => poses.get(m)?.slideOrder ?? radial(m);
+    for (const m of modules.filter(flexible).sort((a, b) => order(a) - order(b))) {
+      const r = radial(m), s = poses.get(m)?.slide;
+      const u = s ? { x: s.x, y: s.y, z: -s.z } : r > 1 ? { x: (m.position.x - bb.centerX) / r, y: 0, z: (m.position.z - bb.centerZ) / r } : { x: 0, y: 1, z: 0 };
       const b = boxes.get(m);
       let moved = 0;
       for (let k = 0; k < 400; k++) {

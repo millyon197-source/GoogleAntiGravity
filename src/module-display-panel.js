@@ -119,14 +119,16 @@ export const DEFAULT_DISPLAY_VALUES = [
   },
   {
     // A layout built from the loaded blueprint's patterns (station-pattern.js), each element one
-    // pattern; the values come from the blueprint, or A600's where the blueprint lacks the pattern
+    // pattern; the values come from the blueprint, or A600's (Prod Max's for the rows) where the
+    // blueprint lacks the pattern. Linear Rows is a layout of its own: it replaces the other four
     id: 'station-pattern',
     name: 'Station Pattern',
     checkboxes: [
       { id: 'pattern-spokes', name: 'Radial Spokes', isDefault: false, checked: false, behaviorKey: 'pattern-spokes' },
       { id: 'pattern-helix', name: 'Helical Twist', isDefault: false, checked: false, behaviorKey: 'pattern-helix' },
       { id: 'pattern-symmetry', name: 'Point Symmetry', isDefault: false, checked: false, behaviorKey: 'pattern-symmetry' },
-      { id: 'pattern-ring', name: 'Below-Dock Ring', isDefault: false, checked: false, behaviorKey: 'pattern-ring' }
+      { id: 'pattern-ring', name: 'Below-Dock Ring', isDefault: false, checked: false, behaviorKey: 'pattern-ring' },
+      { id: 'pattern-linear', name: 'Linear Rows', isDefault: false, checked: false, behaviorKey: 'pattern-linear' }
     ]
   }
 ];
@@ -134,6 +136,7 @@ export const DEFAULT_DISPLAY_VALUES = [
 /** Which detected pattern (describeStationPatterns' key) a Station Pattern element stands for. */
 export function stationPatternKeyOf(elementIdOrKey) {
   const k = String(elementIdOrKey || '').toLowerCase();
+  if (k.includes('linear')) return 'linear';
   if (k.includes('spoke')) return 'spokes';
   if (k.includes('helix') || k.includes('twist')) return 'helix';
   if (k.includes('symmetr')) return 'symmetry';
@@ -303,6 +306,13 @@ export function detectElementConflicts(candidate, existingElements = activeActio
         (candidate.decoratorId === 'layout-mode' && existing.decoratorId === 'station-pattern')) {
       conflicts.push(existing);
       reason = `"${candidate.elementName}" and "${existing.elementName}" are both layouts.`;
+    }
+
+    // 4b. Linear Rows and the radial patterns are two different layouts: they replace each other
+    if (candidate.decoratorId === 'station-pattern' && existing.decoratorId === 'station-pattern' &&
+        (stationPatternKeyOf(candidate.elementId) === 'linear') !== (stationPatternKeyOf(existing.elementId) === 'linear')) {
+      conflicts.push(existing);
+      reason = `"${candidate.elementName}" and "${existing.elementName}" are different station layouts.`;
     }
 
     // 5. Cross-decorator conflict: Blueprint in order-of-layout conflicts with procedural layout-mode
@@ -932,6 +942,14 @@ export function loadDisplayPanelConfig() {
       // A stored configuration from before the Station Pattern decorator gets it
       if (!parsed.some(v => v.id === 'station-pattern')) {
         parsed.push(JSON.parse(JSON.stringify(DEFAULT_DISPLAY_VALUES.find(v => v.id === 'station-pattern'))));
+      }
+      // ... and the elements added to it since
+      {
+        const stored = parsed.find(v => v.id === 'station-pattern');
+        const def = DEFAULT_DISPLAY_VALUES.find(v => v.id === 'station-pattern');
+        if (stored && Array.isArray(stored.checkboxes)) {
+          for (const cb of def.checkboxes) if (!stored.checkboxes.some(c => c.id === cb.id)) stored.checkboxes.push(JSON.parse(JSON.stringify(cb)));
+        }
       }
 
       // Ensure Layers row exists in parsed configuration

@@ -2,13 +2,17 @@
  * Station patterns: what a blueprint's layout is made of, measured from the blueprint, and a layout
  * that builds a station from them.
  *
- * Four patterns (the Station Pattern decorator's elements):
+ * Five patterns (the Station Pattern decorator's elements):
  *  - spokes:   the base frame (structure, dock areas) on radial spokes around a vertical axis, with
  *              the piers at the spoke ends (e.g. A600: 8 spokes, 45° apart, every 800 m)
  *  - helix:    a central column of habitats, one per level, each level turned a little further
  *              than the one below, with production arms that turn with their level
  *  - symmetry: the arms repeated around the axis (point symmetry: 2 arms = a half turn)
  *  - ring:     storage in a ring one level below the docks' base level
+ *  - linear:   straight rows instead of the radial four: a structure spine along one direction with
+ *              copies a fixed step apart, and rows of production and habitats in layers above and
+ *              below it (e.g. Prod Max: rows along X every 400 m, habitats 1 km over a spine). It
+ *              replaces the radial patterns: a layout is one or the other
  *
  * Everything here is in plan (X4) coordinates: x, y, z as in the construction plan, yaw in degrees.
  * A point's heading is atan2(x, z): turning a module by +yaw about the axis adds yaw to its heading.
@@ -39,7 +43,16 @@ export const DEFAULT_STATION_PATTERN = Object.freeze({
   spokes: { present: false, count: 8, angleStep: 45, startHeading: 0, radii: [800, 1400, 2200, 3000, 3800, 4600, 5400], step: 800, pierGap: 600, hubDock: true, yawOffsets: {}, pierYawOffsets: {} },
   helix: { present: false, levels: 17, levelHeight: 400, twist: 5, firstLevel: 1200, baseYaw: 0, arms: 2, armHeadings: [180, 0], perArm: 5, armStart: 1300, armPitch: 1000, prodYawOffset: 180, spineStart: 600, spineStep: 1600, verticalOffsets: [600] },
   symmetry: { present: false, order: 2, rot90: 0, rot180: 0, mirrorX: 0, mirrorZ: 0, outliers: [] },
-  ring: { present: false, drop: 1000, radius: 1400, count: 8, centre: true }
+  ring: { present: false, drop: 1000, radius: 1400, count: 8, centre: true },
+  // (the rows' values where a blueprint lacks them: Prod Max's)
+  linear: {
+    present: false, direction: 90, step: 400, rows: 0, inRows: 0, total: 0, spineLength: 12800, centre: { x: 0, z: 0 },
+    layers: {
+      structure: { above: null, below: null, pitch: 400, yawOffset: -90 },
+      production: { above: 600, below: -600, pitch: 800, yawOffset: -90 },
+      habitation: { above: 1000, below: null, pitch: 400, yawOffset: -90 }
+    }
+  }
 });
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -195,18 +208,94 @@ export function detectStationPatterns(modules) {
   h.spineStart = m1(h.spineStart); h.spineStep = m1(h.spineStep); h.verticalOffsets = h.verticalOffsets.map(m1);
   g.drop = m1(g.drop); g.radius = m1(g.radius);
   out.axis = { x: d1(out.axis.x), z: d1(out.axis.z) };
+  out.linear = detectLinearRows(M);
+  return out;
+}
+
+/**
+ * The rows of a blueprint: the direction most same-macro modules on one level line up along, the
+ * step their spacing is a multiple of, and the rows (4 or more of a category on one level and one
+ * line, mostly on the step). Present when at least half the modules are in such rows. Each
+ * category's layer: how far above and below the nearest structure row (the spine) its rows are,
+ * their usual pitch, and how the modules turn from the row's direction.
+ */
+function detectLinearRows(M) {
+  const out = clone(DEFAULT_STATION_PATTERN.linear);
+  const hs = [];
+  const byMacro = new Map();
+  for (const m of M) (byMacro.get(m.macro) || byMacro.set(m.macro, []).get(m.macro)).push(m);
+  for (const ms of byMacro.values()) for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) {
+    const a = ms[i].position, b = ms[j].position;
+    if (Math.abs(a.y - b.y) > TOL) continue;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    if (Math.hypot(dx, dz) < 200) continue;
+    hs.push(((heading(dx, dz) % 180) + 180) % 180);
+  }
+  if (!hs.length) return out;
+  const dir = (mode(hs, 5) + 180) % 180;
+  const h = dir * Math.PI / 180, ux = Math.sin(h), uz = Math.cos(h);
+  const U = (q) => q.x * ux + q.z * uz, V = (q) => -q.x * uz + q.z * ux;
+  const lines = new Map();
+  for (const m of M) { const k = `${m.category}|${Math.round(m.position.y / 40)}|${Math.round(V(m.position) / 40)}`; (lines.get(k) || lines.set(k, []).get(k)).push(m); }
+  const cand = [];
+  for (const ms of lines.values()) {
+    if (ms.length < 4) continue;
+    const us = ms.map(m => U(m.position)).sort((a, b) => a - b);
+    const g = us.slice(1).map((u, i) => u - us[i]).filter(d => d > 100);
+    if (g.length >= 3) cand.push({ ms, us, g });
+  }
+  const gaps = cand.flatMap(r => r.g);
+  if (!gaps.length) return out;
+  const first = mode(gaps, 10);
+  const fits = (c) => gaps.filter(d => Math.abs(d / c - Math.round(d / c)) * c < 25).length / gaps.length;
+  // the largest step most gaps are a multiple of
+  const step = [first, first / 2, first / 4].find(c => c >= 150 && fits(c) >= 0.7) || first;
+  const onStep = (d) => Math.abs(d / step - Math.round(d / step)) * step < 25;
+  const rows = cand.filter(r => r.g.filter(onStep).length / r.g.length >= 0.7).map(r => ({
+    category: r.ms[0].category, y: median(r.ms.map(m => m.position.y)), v: median(r.ms.map(m => V(m.position))),
+    u0: r.us[0], u1: r.us[r.us.length - 1], n: r.ms.length, pitch: mode(r.g, 10), yawOffset: mode(r.ms.map(m => norm(yawOf(m) - dir)), 5)
+  }));
+  const inRows = rows.reduce((t, r) => t + r.n, 0);
+  out.rows = rows.length; out.inRows = inRows; out.total = M.length;
+  out.present = rows.length >= 2 && inRows / M.length >= 0.5;
+  const xs = M.map(m => m.position.x), zs = M.map(m => m.position.z);
+  out.centre = { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 };
+  // (without the rows, the direction and step stay the defaults: a few rows say little)
+  if (!out.present) return out;
+  out.direction = dir; out.step = step;
+  const spines = rows.filter(r => r.category === 'structure');
+  if (spines.length) out.spineLength = Math.round(Math.max(...spines.map(r => r.u1 - r.u0)));
+  for (const cat of new Set(rows.map(r => r.category))) {
+    const mine = rows.filter(r => r.category === cat);
+    const L = out.layers[cat] || (out.layers[cat] = { above: null, below: null, pitch: step, yawOffset: -90 });
+    L.pitch = mode(mine.flatMap(r => Array(r.n).fill(r.pitch)), 10);
+    L.yawOffset = mode(mine.flatMap(r => Array(r.n).fill(r.yawOffset)), 5);
+    if (cat === 'structure') continue;
+    // how far above / below the nearest spine that shares its stretch of the row
+    const dys = mine.map(r => {
+      const s = spines.filter(q => Math.abs(q.v - r.v) < 1000 && Math.min(q.u1, r.u1) - Math.max(q.u0, r.u0) > -step)
+        .sort((a, b) => Math.abs(a.y - r.y) - Math.abs(b.y - r.y))[0];
+      return s ? Math.round(r.y - s.y) : null;
+    }).filter(d => d !== null && d !== 0);
+    const up = dys.filter(d => d > 0), down = dys.filter(d => d < 0);
+    L.above = up.length ? mode(up, 10) : null;
+    L.below = down.length ? mode(down, 10) : null;
+  }
   return out;
 }
 
 /**
  * Short labels of what a blueprint's patterns are, for the decorator's elements.
  * @param {object} p detectStationPatterns' result
- * @returns {{ spokes: string, helix: string, symmetry: string, ring: string }}
+ * @returns {{ spokes: string, helix: string, symmetry: string, ring: string, linear: string }}
  */
 export function describeStationPatterns(p) {
   const r = (x) => Math.round(x);
-  const s = p.spokes, h = p.helix, y = p.symmetry, g = p.ring;
+  const s = p.spokes, h = p.helix, y = p.symmetry, g = p.ring, l = p.linear || DEFAULT_STATION_PATTERN.linear;
+  const layer = (c, word) => { const L = l.layers?.[c]; if (!L) return null; const at = [L.above != null ? `${r(L.above)} m above` : null, L.below != null ? `${r(-L.below)} m below` : null].filter(Boolean).join(' and '); return at ? `${word} ${at}` : null; };
+  const layers = [layer('habitation', 'habitats'), layer('production', 'production')].filter(Boolean).join(', ');
   return {
+    linear: l.present ? `${l.inRows} of ${l.total} modules in ${l.rows} rows, every ${r(l.step)} m${layers ? `; ${layers} the spine` : ''}` : `not in the blueprint (uses rows every ${r(l.step)} m${layers ? `, ${layers} the spine` : ''})`,
     spokes: s.present ? `${s.count} spokes, ${r(s.angleStep)}° apart, every ${r(s.step)} m; piers ${r(s.pierGap)} m past the ends` : `not in the blueprint (uses ${s.count} × ${r(s.angleStep)}°, ${r(s.step)} m)`,
     helix: h.present ? `${h.levels} levels ${r(h.levelHeight)} m apart, ${+h.twist.toFixed(1)}° per level; ${h.arms} arm${h.arms === 1 ? '' : 's'} of ${h.perArm}, ${r(h.armPitch)} m apart` : `not in the blueprint (uses ${+h.twist.toFixed(1)}° per ${r(h.levelHeight)} m level)`,
     symmetry: y.present ? `${y.order === 4 ? 'quarter' : 'half'} turn about the axis: ${y.total - y.outliers.length} of ${y.total} modules${y.outliers.length ? ` (no partner: #${y.outliers.join(', #')})` : ''}` : `not in the blueprint (uses a ${y.order === 4 ? 'quarter' : 'half'} turn)`,
@@ -226,16 +315,22 @@ export function describeStationPatterns(p) {
  * @param {Array<object>} items plain modules with size (see the file header); position/rotation are
  *   the blueprint's, used for order and, with spokes in the blueprint, for radii
  * @param {object} patterns detectStationPatterns' result
- * @param {{ spokes?: boolean, helix?: boolean, symmetry?: boolean, ring?: boolean }} features
+ * @param {{ spokes?: boolean, helix?: boolean, symmetry?: boolean, ring?: boolean, linear?: boolean }} features
+ *   (linear: the rows instead; the radial four are then not used)
  * @param {{ gap?: number, maxHeight?: number }} [options] maxHeight: the most the column's levels may
  *   rise above the base (the plot's room), default 20 km; maxRadius: how far out the station may
  *   reach (the base frame's rings stop short of it by the longest pier, then continue on a level
  *   below; the arms multiply rather than pass it), default 8 km
- * @returns {Map<any, {x:number,y:number,z:number,yaw:number,pitch:number,roll:number,flexible:boolean}>}
- *   by item key; flexible: not taken from the blueprint, so free to slide outward when it overlaps
+ * @returns {Map<any, {x:number,y:number,z:number,yaw:number,pitch:number,roll:number,flexible:boolean,slide?:object,slideOrder?:number}>}
+ *   by item key; flexible: not taken from the blueprint, so free to slide outward when it overlaps;
+ *   slide (the rows layout): the direction to slide in (plan coordinates) instead of out from the
+ *   axis, slideOrder the order to settle in (smallest first); pierSlot (the rows layout): a pier (or
+ *   its mount) put where the layout chose, not where the blueprint has it, so free to move to keep
+ *   its docking corridors clear
  */
 export function placeStationPattern(items, patterns, features = {}, { gap = 50, maxHeight = 20000, maxRadius = 8000 } = {}) {
   const P = patterns || clone(DEFAULT_STATION_PATTERN);
+  if (features.linear) return placeLinearRows(items, P, { gap, maxRadius });
   const S = P.spokes, H = P.helix, G = P.ring;
   const out = new Map();
   const ax = P.axis?.x || 0, az = P.axis?.z || 0, by = P.baseY || 0;
@@ -529,6 +624,173 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
       b = box(it, v);
     }
     placed.push(b);
+  }
+  return out;
+}
+
+/**
+ * The rows layout (the linear pattern). With the rows in the blueprint, every module keeps its
+ * blueprint pose (relative to the footprint's middle and the base level). Otherwise a station of
+ * rows along the pattern's direction: a spine layer at the base level (structure, then dock areas,
+ * defense and the rest), production in layers above and below it, habitats above, storage at the
+ * bottom. In each layer the modules go along rows a multiple of the step apart (the pattern's pitch,
+ * or more when a module is longer), centred; a full row (as long as the plot allows) starts the next
+ * one beside it, alternating sides; a full layer the next one further up or down. Piers at the
+ * spine rows' ends, pointing out along the rows.
+ * @returns {Map} as placeStationPattern's
+ */
+function placeLinearRows(items, P, { gap = 50, maxRadius = 8000 } = {}) {
+  const L = P.linear || clone(DEFAULT_STATION_PATTERN.linear);
+  const out = new Map();
+  const by = P.baseY || 0;
+  const size = (it) => it.size || { x: 100, y: 100, z: 100 };
+  const along = (it, off) => { const s = size(it), a = off * Math.PI / 180; return Math.abs(Math.cos(a)) * s.z + Math.abs(Math.sin(a)) * s.x; };
+  if (L.present) {
+    const cx = L.centre?.x || 0, cz = L.centre?.z || 0;
+    for (const it of items) out.set(it.key, { x: it.position.x - cx, y: it.position.y - by, z: it.position.z - cz, yaw: norm(yawOf(it)), pitch: it.rotation?.pitch || 0, roll: it.rotation?.roll || 0, flexible: false });
+    return out;
+  }
+  const dir = L.direction ?? 90, step = Math.max(50, L.step || 400);
+  const h = dir * Math.PI / 180, ux = Math.sin(h), uz = Math.cos(h);
+  // (slide: which way this module gives way if it still overlaps: out across the rows, the middle
+  // row up; slideOrder: the nearer the middle, the earlier it keeps its place)
+  const put = (it, u, y, v, yaw, flexible = true) => out.set(it.key, {
+    x: u * ux + v * uz, y, z: u * uz - v * ux, yaw: norm(yaw), pitch: it.rotation?.pitch || 0, roll: it.rotation?.roll || 0, flexible,
+    slide: Math.abs(v) > 1 ? { x: Math.sign(v) * uz, y: 0, z: -Math.sign(v) * ux } : { x: 0, y: 1, z: 0 },
+    slideOrder: Math.abs(v) + Math.abs(y) / 1000
+  });
+  const layerOf = (c) => L.layers?.[c] || L.layers?.structure || { above: null, below: null, pitch: step, yawOffset: -90 };
+  const offOf = (it) => layerOf(it.category).yawOffset ?? -90;
+  const uExt = (it) => along(it, offOf(it)), vExt = (it) => along(it, offOf(it) + 90);
+  const tall = (list) => Math.max(0, ...list.map(it => size(it).y));
+  const ceilStep = (d) => Math.ceil(d / step - 1e-6) * step;
+  const uOf = (it) => it.position.x * ux + it.position.z * uz;
+  const byGoods = (a, b) => (a.macro < b.macro ? -1 : a.macro > b.macro ? 1 : uOf(a) - uOf(b));
+
+  // Piers lie with their long side along the rows, past the rows' ends: every layer stops short of
+  // maxRadius by the longest pier, so nothing else is out there (their docking corridors stay clear)
+  const piers = items.filter(it => it.isPier);
+  // Each pier's mount (the module the plan connects it to) goes with it, as in the blueprint
+  const mountOf = new Map();
+  for (const pier of piers) {
+    const m = items.find(it => !it.isPier && !mountOf.has(it.key) && ![...mountOf.values()].includes(it) &&
+      ((pier.predecessor && it.index === pier.predecessor.index) || (it.predecessor && it.predecessor.index === pier.index)));
+    if (m) mountOf.set(pier.key, m);
+  }
+  const mounts = new Set(mountOf.values());
+  const pierOff = (it) => (size(it).z >= size(it).x ? 0 : 90);
+  const pierLen = Math.max(0, ...piers.map(it => along(it, pierOff(it))));
+  const room = Math.max(1000, maxRadius);
+  const spineRoom = Math.max(1000, room - (piers.length ? pierLen + gap : 0));
+  const prods = items.filter(it => it.category === 'production' && !mounts.has(it)).sort(byGoods);
+  const upProds = L.layers?.production?.above != null || L.layers?.production?.below == null ? prods.slice(0, Math.ceil(prods.length / 2)) : [];
+  const downProds = prods.filter(it => !upProds.includes(it));
+  const spine = [
+    ...items.filter(it => it.category === 'structure').sort((a, b) => uOf(a) - uOf(b)),
+    ...items.filter(it => isDockArea(it)).sort(byGoods),
+    ...items.filter(it => it.category === 'defense').sort(byGoods),
+    ...items.filter(it => !it.isPier && !['structure', 'docks', 'production', 'habitation', 'storage', 'defense'].includes(it.category)).sort(byGoods)
+  ].filter(it => !mounts.has(it));
+
+  // Lay one layer's modules in rows; returns the sub-layers (each a list of rows of {it, u, v})
+  const layRows = (list, half) => {
+    const subs = [];
+    let rows = [], row = [], rowSpan = 0;
+    const closeRow = () => { if (row.length) rows.push({ row, span: rowSpan }); row = []; rowSpan = 0; };
+    const vSlots = (rs) => {
+      // centred across: 0, then alternating sides, each clear of the one inside it
+      let plus = null, minus = null;
+      return rs.map((r, i) => {
+        const w = Math.max(...r.row.map(e => vExt(e.it)));
+        let v;
+        if (i === 0) { v = 0; plus = minus = { v: 0, w }; }
+        else if (i % 2) { v = plus.v + (plus.w + w) / 2 + gap; plus = { v, w }; }
+        else { v = minus.v - (minus.w + w) / 2 - gap; minus = { v, w }; }
+        return { ...r, v, w };
+      });
+    };
+    const fitsAcross = (rs) => vSlots(rs).every(r => Math.abs(r.v) + r.w / 2 <= room);
+    for (const it of list) {
+      const pitch = layerOf(it.category).pitch || step;
+      const prev = row[row.length - 1];
+      const u = prev ? prev.u + Math.max(pitch, ceilStep((uExt(prev.it) + uExt(it)) / 2 + gap)) : 0;
+      if (prev && u + uExt(it) / 2 > 2 * half) {
+        closeRow();
+        if (!fitsAcross([...rows, { row: [{ it }], span: 0 }])) { subs.push(rows); rows = []; }
+        row.push({ it, u: 0 }); rowSpan = uExt(it) / 2;
+        continue;
+      }
+      row.push({ it, u }); rowSpan = u + uExt(it) / 2;
+    }
+    closeRow();
+    if (rows.length) subs.push(rows);
+    // centre each row along u (its first module's back edge to the last one's front edge)
+    return subs.map(rs => vSlots(rs).map(r => { const lo = -uExt(r.row[0].it) / 2, shift = -(lo + r.span) / 2; return { ...r, row: r.row.map(e => ({ ...e, u: e.u + shift })) }; }));
+  };
+
+  // Stack the layers: up from the spine, then down from it
+  const spineSubs = layRows(spine, spineRoom);
+  const spineTall = tall(spine);
+  const placeSub = (sub, y) => { for (const r of sub) for (const e of r.row) put(e.it, e.u, y, r.v, dir + offOf(e.it)); };
+  let topY = 0, topTall = spineTall, botY = 0, botTall = spineTall;
+  spineSubs.forEach((sub, i) => {
+    const y = i === 0 ? 0 : topY + (topTall + tall(sub.flatMap(r => r.row.map(e => e.it)))) / 2 + gap;
+    placeSub(sub, y);
+    if (i > 0) { topY = y; topTall = tall(sub.flatMap(r => r.row.map(e => e.it))); }
+  });
+  const stack = (list, dy, upward) => {
+    if (!list.length) return;
+    for (const sub of layRows(list, spineRoom)) {
+      const t = tall(sub.flatMap(r => r.row.map(e => e.it)));
+      if (upward) {
+        const want = dy != null ? Math.abs(dy) : 0;
+        topY = Math.max(topY + (topTall + t) / 2 + gap, want); topTall = t;
+        placeSub(sub, topY);
+      } else {
+        const want = dy != null ? -Math.abs(dy) : 0;
+        botY = Math.min(botY - (botTall + t) / 2 - gap, want); botTall = t;
+        placeSub(sub, botY);
+      }
+    }
+  };
+  stack(upProds, L.layers?.production?.above, true);
+  const habs = items.filter(it => it.category === 'habitation' && !mounts.has(it)).sort(byGoods);
+  // (each layer at least its pattern height over or under the spine, and clear of the one before)
+  stack(habs, L.layers?.habitation?.above, true);
+  stack(downProds, L.layers?.production?.below, false);
+  stack(items.filter(it => it.category === 'storage' && !mounts.has(it)).sort(byGoods), null, false);
+
+  // Piers: past the spine's farthest row end on each side, pointing out along the rows; on each
+  // side side by side across, centred (alternately on the two sides). A pier and its mount take
+  // the room of both: the mount keeps its blueprint pose relative to the pier.
+  const spineEnds = (sign) => Math.max(0, ...(spineSubs[0] || []).flatMap(r => r.row.map(e => sign * e.u + uExt(e.it) / 2)));
+  const rad = Math.PI / 180;
+  // a pier at yaw y (its mount turned with it): its parts' (u, v) extents around the pier's origin
+  const pierParts = (it, yaw) => {
+    const parts = [{ it, du: 0, dv: 0, yaw }];
+    const m = mountOf.get(it.key);
+    if (m) {
+      const a = norm(yaw - yawOf(it)) * rad;
+      const dx = m.position.x - it.position.x, dz = m.position.z - it.position.z;
+      const rx = dx * Math.cos(a) + dz * Math.sin(a), rz = -dx * Math.sin(a) + dz * Math.cos(a);
+      parts.push({ it: m, du: rx * ux + rz * uz, dv: rx * uz - rz * ux, dy: m.position.y - it.position.y, yaw: yawOf(m) + norm(yaw - yawOf(it)) });
+    }
+    const ext = parts.map(q => { const off = q.yaw - dir; const hu = along(q.it, off) / 2, hv = along(q.it, off + 90) / 2; return [q.du - hu, q.du + hu, q.dv - hv, q.dv + hv]; });
+    return { parts, u0: Math.min(...ext.map(e => e[0])), u1: Math.max(...ext.map(e => e[1])), v0: Math.min(...ext.map(e => e[2])), v1: Math.max(...ext.map(e => e[3])) };
+  };
+  const sides = { 1: [], [-1]: [] };
+  piers.forEach((it, i) => sides[i % 2 ? -1 : 1].push(it));
+  for (const sign of [1, -1]) {
+    const list = sides[sign].map(it => { const yaw = (sign > 0 ? dir : dir + 180) + pierOff(it); return { it, yaw, ...pierParts(it, yaw) }; });
+    const total = list.reduce((t, q) => t + (q.v1 - q.v0), 0) + gap * Math.max(0, list.length - 1);
+    let v = -total / 2;
+    for (const q of list) {
+      // the nearest edge (toward the rows) just clear of the farthest row end
+      const u = sign > 0 ? spineEnds(1) + gap - q.u0 : -(spineEnds(-1) + gap) - q.u1;
+      const pv = v - q.v0;
+      for (const part of q.parts) { put(part.it, u + part.du, part.dy || 0, pv + part.dv, part.yaw, false); out.get(part.it.key).pierSlot = true; }
+      v += (q.v1 - q.v0) + gap;
+    }
   }
   return out;
 }

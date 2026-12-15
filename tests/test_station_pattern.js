@@ -129,17 +129,73 @@ console.log('  ✓ A plan without the patterns: found absent, laid out with A600
 }
 console.log('  ✓ Big plans: the column stops at maxHeight, the frame at maxRadius');
 
-// --- 6. The Station Pattern decorator in the Layout panel ---
+// --- 6. Linear rows: Prod Max's, found and rebuilt; A600 (no rows) laid out as rows ---
+{
+  const PM = planOf('Prod Max.xml');
+  const pm = detectStationPatterns(PM);
+  const L = pm.linear;
+  assert.ok(L.present, 'Prod Max is built in rows');
+  assert.strictEqual(L.direction, 90, 'along the blueprint\'s X axis');
+  assert.strictEqual(L.step, 400, 'copies 400 m apart');
+  assert.ok(L.inRows / L.total >= 0.5 && L.rows >= 30, 'most modules in rows');
+  assert.strictEqual(L.layers.habitation.above, 1000, 'habitats 1 km over the spine');
+  assert.strictEqual(L.layers.production.pitch, 800, 'production every 800 m');
+  assert.ok(/in \d+ rows, every 400 m/.test(describeStationPatterns(pm).linear), 'the label says what was found');
+  // with the rows in the blueprint, every module keeps its pose (relative to the footprint's middle)
+  const o = placeStationPattern(PM, pm, { linear: true });
+  const moved = PM.filter(m => { const v = o.get(m.index); return Math.hypot(v.x - (m.position.x - L.centre.x), v.y - (m.position.y - pm.baseY), v.z - (m.position.z - L.centre.z)) > 1 || Math.abs(norm(v.yaw - m.rotation.yaw)) > 0.5; });
+  assert.deepStrictEqual(moved.map(m => m.index), [], 'Prod Max rebuilt as it was');
+  // the radial patterns are not Prod Max's; A600's rows are not there
+  assert.ok(!pm.spokes.present && !pm.helix.present && !pm.ring.present, 'Prod Max has no radial pattern');
+  assert.ok(!p.linear.present, 'A600 is not built in rows');
+  assert.strictEqual(p.linear.direction, 90, 'so the rows layout uses the defaults');
+  // A600 laid out in rows (real-ish sizes): rows along the direction, every module once, no overlaps
+  const sz = { production: { x: 300, y: 300, z: 1000 }, habitation: { x: 1200, y: 400, z: 1200 }, structure: { x: 400, y: 100, z: 100 }, storage: { x: 400, y: 400, z: 400 }, docks: { x: 600, y: 300, z: 600 } };
+  const items = A600.map(m => ({ ...m, size: m.isPier ? { x: 400, y: 300, z: 2000 } : sz[m.category] || { x: 300, y: 300, z: 300 } }));
+  const r = placeStationPattern(items, p, { linear: true, spokes: true, helix: true }, { maxRadius: 9500 });
+  assert.strictEqual(r.size, items.length, 'every module placed');
+  const box = (it) => { const v = r.get(it.key), q = it.size, a = v.yaw * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a)); const hx = (c * q.x + sn * q.z) / 2, hz = (sn * q.x + c * q.z) / 2; return [v.x - hx, v.x + hx, v.y - q.y / 2, v.y + q.y / 2, v.z - hz, v.z + hz]; };
+  const B = items.map(box);
+  let ov = 0;
+  for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) { const a = B[i], b = B[j]; if (Math.min(a[1], b[1]) - Math.max(a[0], b[0]) > 1 && Math.min(a[3], b[3]) - Math.max(a[2], b[2]) > 1 && Math.min(a[5], b[5]) - Math.max(a[4], b[4]) > 1) ov++; }
+  assert.strictEqual(ov, 0, 'no two modules overlap');
+  assert.ok(B.every(b => Math.max(Math.abs(b[0]), Math.abs(b[1]), Math.abs(b[4]), Math.abs(b[5])) <= 9500 + 1), 'within maxRadius');
+  const at = (c) => items.filter(m => m.category === c).map(m => r.get(m.key));
+  assert.ok(at('structure').some(v => v.y === 0) && at('habitation').every(v => v.y >= 1000) && at('storage').every(v => v.y < 0), 'a spine at the base, habitats above, storage below');
+  const prodRows = new Set(at('production').map(v => `${Math.round(v.y)}|${Math.round(v.z)}`));
+  assert.ok(prodRows.size < at('production').length / 10, 'production in a few long rows');
+  // piers past the spine ends, each with its mount (the module the plan connects it to) as in the blueprint
+  const pierIdx = new Set(items.filter(m => m.isPier).map(m => m.index));
+  const mountsOf = items.filter(m => !m.isPier && (pierIdx.has(m.predecessor?.index) || items.some(q => q.isPier && q.predecessor?.index === m.index)));
+  assert.ok(mountsOf.length > 0, 'A600\'s piers have mounts');
+  const spineX = Math.max(...items.filter(m => m.category === 'structure' && !mountsOf.includes(m)).map(m => r.get(m.key)).filter(v => v.y === 0).map(v => Math.abs(v.x)));
+  assert.ok(items.filter(m => m.isPier).every(m => Math.abs(r.get(m.key).x) > spineX), 'piers past the spine ends');
+  for (const mt of mountsOf) {
+    const pier = items.find(q => q.isPier && (q.predecessor?.index === mt.index || mt.predecessor?.index === q.index));
+    const a0 = Math.hypot(mt.position.x - pier.position.x, mt.position.y - pier.position.y, mt.position.z - pier.position.z);
+    const vm = r.get(mt.key), vp = r.get(pier.key);
+    assert.ok(Math.abs(Math.hypot(vm.x - vp.x, vm.y - vp.y, vm.z - vp.z) - a0) < 1, 'a mount stays as far from its pier as in the blueprint');
+    assert.ok(Math.abs(norm((vm.yaw - vp.yaw) - (mt.rotation.yaw - pier.rotation.yaw))) < 0.5, 'and turned with it');
+  }
+}
+console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m and rebuilt as it was; A600 laid out as rows without overlaps');
+
+// --- 7. The Station Pattern decorator in the Layout panel ---
 {
   const store = {};
   globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; }, clear: () => {} };
   const panel = await import('../src/module-display-panel.js');
   const dec = panel.DEFAULT_DISPLAY_VALUES.find(v => v.id === 'station-pattern');
-  assert.deepStrictEqual(dec.checkboxes.map(c => c.name), ['Radial Spokes', 'Helical Twist', 'Point Symmetry', 'Below-Dock Ring']);
-  assert.deepStrictEqual(dec.checkboxes.map(c => panel.stationPatternKeyOf(c.behaviorKey)), ['spokes', 'helix', 'symmetry', 'ring']);
+  assert.deepStrictEqual(dec.checkboxes.map(c => c.name), ['Radial Spokes', 'Helical Twist', 'Point Symmetry', 'Below-Dock Ring', 'Linear Rows']);
+  assert.deepStrictEqual(dec.checkboxes.map(c => panel.stationPatternKeyOf(c.behaviorKey)), ['spokes', 'helix', 'symmetry', 'ring', 'linear']);
   // A configuration stored before the decorator existed gets it
   store.x4_module_display_panel_config = JSON.stringify(panel.DEFAULT_DISPLAY_VALUES.filter(v => v.id !== 'station-pattern'));
   assert.ok(panel.loadDisplayPanelConfig().some(v => v.id === 'station-pattern'), 'an old stored configuration gains the decorator');
+  // ... and one stored with the four radial elements gains Linear Rows
+  const old = JSON.parse(JSON.stringify(panel.DEFAULT_DISPLAY_VALUES));
+  old.find(v => v.id === 'station-pattern').checkboxes = old.find(v => v.id === 'station-pattern').checkboxes.filter(c => c.id !== 'pattern-linear');
+  store.x4_module_display_panel_config = JSON.stringify(old);
+  assert.ok(panel.loadDisplayPanelConfig().find(v => v.id === 'station-pattern').checkboxes.some(c => c.id === 'pattern-linear'), 'an old stored decorator gains Linear Rows');
   // The pattern elements combine; a Layout Mode element and a pattern element replace each other
   panel.clearActionableElements();
   panel.addActionableElement('station-pattern', 0);
@@ -149,11 +205,18 @@ console.log('  ✓ Big plans: the column stops at maxHeight, the frame at maxRad
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.decoratorId), ['layout-mode'], 'a Layout Mode element replaces the patterns');
   panel.addActionableElement('station-pattern', 3);
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-ring'], 'a pattern replaces the Layout Mode element');
+  // Linear Rows and the radial patterns replace each other
+  panel.addActionableElement('station-pattern', 4);
+  assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-linear'], 'Linear Rows replaces the radial patterns');
+  panel.addActionableElement('station-pattern', 0);
+  assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-spokes'], 'a radial pattern replaces Linear Rows');
+  panel.clearActionableElements();
+  panel.addActionableElement('station-pattern', 3);
   // The element's label comes from the viewer's patterns
   const viewer = { getStationPatterns: () => p };
   assert.deepStrictEqual(panel.getStationPatternDetail('pattern-ring', viewer), { present: true, text: describeStationPatterns(p).ring });
   panel.clearActionableElements();
 }
-console.log('  ✓ Station Pattern decorator: four elements that combine, one layout at a time with Layout Mode, labels from the blueprint');
+console.log('  ✓ Station Pattern decorator: five elements (the radial four combine, Linear Rows alone), one layout at a time with Layout Mode, labels from the blueprint');
 
 console.log('✓ Verified: station patterns detected from the blueprint and laid out from them.');
