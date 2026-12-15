@@ -541,4 +541,50 @@ for (const macro of ['pier_ter_harbor_02_macro', 'pier_arg_harbor_04_macro']) {
 }
 console.log('  ✓ A pier_ter_harbor_02 ignores collisions with other piers; other piers are still kept apart');
 
+// --- Test 16: a pier's mount (the module the plan connects it to directly) may be in that pier's
+// zones: a release or a layout leaves it there and its zones are not red; a module with no plan link
+// there moves out, and a mount in another pier's zones moves out too ---
+{
+  const setup = (link) => {
+    const a = makePier(0, [2000, 0, 0]);
+    const far = makePier(5, [-6000, 0, -5000]);
+    const m = makeModule(1, 'struct_ter_base_02_macro', [600, 150, 300], [0, 0, 0]);
+    const v = makeViewer([a, far, m]);
+    v.updatePlotBoxViolations = () => {};
+    v.getModuleInitialSize = (o) => o.userData.initialSize;
+    const pb = panel.getPlotBoundingBox(PLOT);
+    // the module half inside the pier's box zone, at its end, like a mount
+    const z = panel.getPierProngCorridors(a, pb, v)[0];
+    const mb = wbox(v, m);
+    m.position.x += z.min.x - (mb.min.x + mb.max.x) / 2;
+    m.position.y += (z.min.y + z.max.y) / 2 - (mb.min.y + mb.max.y) / 2;
+    m.position.z += (z.min.z + z.max.z) / 2 - (mb.min.z + mb.max.z) / 2;
+    v.modulesGroup.updateMatrixWorld(true);
+    // the plan link: the pier hangs on the module (pier.predecessor = module), or the module on another pier
+    const planOf = (o) => v.currentPlan.modules.find(pm => pm.index === o.userData.index);
+    if (link === 'own') planOf(a).predecessor = { index: 1, connection: 'connectionsnap002' };
+    if (link === 'other') planOf(m).predecessor = { index: 5, connection: 'connectionsnap001' };
+    return { v, a, far, m, pb };
+  };
+  const inZone = (v, a, m, pb) => panel.getPierProngCorridors(a, pb, v).some(c => overlaps(wbox(v, m), c));
+  for (const link of ['own', 'none', 'other']) {
+    const { v, a, far, m, pb } = setup(link);
+    assert.ok(inZone(v, a, m, pb), `${link}: the module starts in the pier's zone`);
+    assert.strictEqual(panel.isPierMount(m, a, v), link === 'own', `${link}: isPierMount`);
+    const at = m.position.clone(), aAt = a.position.clone();
+    v.clearPierZonesAfterRelease([]);
+    if (link === 'own') {
+      assert.ok(m.position.distanceTo(at) < 1 && a.position.distanceTo(aAt) < 1, 'a pier\'s mount stays in its zones, and so does the pier');
+      assert.strictEqual(panel.clearPierProngCorridors(v.modulesGroup.children, pb, v), 0, 'the zone clearing leaves it');
+      // (a layout still puts the pier onto a wall; the mount is not moved out of its zones)
+      const fixedAt = m.position.clone();
+      panel.placeModulesAroundDocks(v.modulesGroup.children, pb, v, { isFixed: (o) => o === a });
+      assert.ok(m.position.distanceTo(fixedAt) < 1 && inZone(v, a, m, pb), 'a layout leaves the mount in its pier\'s zones');
+    } else {
+      assert.ok(!inZone(v, a, m, pb), `${link}: a module that is not this pier's mount moves out`);
+    }
+  }
+  console.log('  ✓ A pier\'s mount may stay in that pier\'s zones; any other module, or a mount of another pier, moves out');
+}
+
 console.log('✓ Verified: docks first, then the remaining modules placed with overlap checks against docks, pier zones and placed modules.');

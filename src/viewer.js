@@ -79,6 +79,7 @@ import {
   clearSnapGroupsFromPierZones,
   resolveSnapGroupOverlaps,
   piersIgnoreEachOther,
+  isPierMount,
   getPierProngCorridors,
   separatePierZones,
   placeModulesAroundDocks,
@@ -4163,8 +4164,10 @@ export class StationViewer {
       const shapes = getPierClampTunnelShapes(pier, pb, this) || [];
       const pierOutside = outside.has(pier);
       shapes.forEach((t, i) => {
-        // Red while anything is in it, or while its pier is outside the plot
-        const blocked = pierOutside || mods.some(m => m !== pier && t.pieces.some(pc => hits(pc, boxes.get(m))));
+        // Red while anything is in it (not the pier's own mount, nor another pier that a
+        // pier_ter_harbor_02 rule lets overlap), or while its pier is outside the plot
+        const blocked = pierOutside || mods.some(m => m !== pier && !isPierMount(m, pier, this) &&
+          !(isPierModule(m) && piersIgnoreEachOther(m, pier)) && t.pieces.some(pc => hits(pc, boxes.get(m))));
         const color = blocked ? 0xFF2244 : 0xFFAA00;
         const geo = new THREE.BoxGeometry(t.length, t.height, t.width);
         const fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: blocked ? 0.16 : 0.07, depthWrite: false, side: THREE.DoubleSide }));
