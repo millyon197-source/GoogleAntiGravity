@@ -3835,6 +3835,8 @@ export function applyDocksPerimeterPlacement(selections = null, viewer = null) {
   placeModulesAroundDocks(v.modulesGroup.children, plotBounds, v, { gap, isFixed: (m) => stacked.has(m), spread: selSet.has('spread') });
   // Nothing may block a pier's prongs out to the plot wall
   clearPierProngCorridors(v.modulesGroup.children, plotBounds, v, { gap, isFixed: (m) => stacked.has(m) });
+  // Each pier's mount back onto it, as in the blueprint
+  if (typeof v.carryPierMounts === 'function') v.carryPierMounts({ gap, isFixed: (m) => stacked.has(m) });
 
   if (typeof v.updatePlotBoxViolations === 'function') v.updatePlotBoxViolations();
   if (typeof v.renderScene === 'function') v.renderScene();
@@ -4035,6 +4037,8 @@ export function applyDocksVerticalOrientation(orientation = null, viewer = null)
     placeModulesAroundDocks(v.modulesGroup.children, plotBounds, v);
     // Nothing may block a pier's prongs out to the plot wall
     clearPierProngCorridors(v.modulesGroup.children, plotBounds, v);
+    // Each pier's mount back onto it, as in the blueprint
+    if (typeof v.carryPierMounts === 'function') v.carryPierMounts();
 
     if (typeof v.updatePlotBoxViolations === 'function') {
       v.updatePlotBoxViolations();

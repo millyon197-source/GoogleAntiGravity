@@ -80,6 +80,7 @@ import {
   resolveSnapGroupOverlaps,
   piersIgnoreEachOther,
   isPierMount,
+  moveModulesClear,
   getPierProngCorridors,
   separatePierZones,
   placeModulesAroundDocks,
@@ -6030,7 +6031,82 @@ export class StationViewer {
     keepModulesInsidePlot(modules, plotBounds, this);
     placeModulesAroundDocks(modules, plotBounds, this);
     clearPierProngCorridors(modules, plotBounds, this);
+    this.carryPierMounts();
     this.updatePlotBoxViolations();
+  }
+
+  /**
+   * After a layout: each pier's mount (isPierMount, the module the plan connects it to) goes back
+   * onto its pier, in the pose the blueprint gives them relative to each other (userData
+   * originalPosition / originalRotation), however the layout moved or turned the pier. A pier with
+   * several such modules carries the first; a module carried by one pier is not carried again.
+   * Then anything the carried mounts land on moves off them (a snap group as one block, the
+   * shortest move clear of every module and pier zone: moveModulesClear); piers, other mounts and
+   * modules `isFixed` accepts are left. Positions and rotations are written to the plan.
+   * @param {{ gap?: number, isFixed?: (mod: object) => boolean }} [options]
+   * @returns {Array<object>} the mounts moved
+   */
+  carryPierMounts({ gap = 15, isFixed = () => false } = {}) {
+    const mods = this.modulesGroup?.children;
+    if (!mods || mods.length === 0) return [];
+    const visible = mods.filter(m => m && m.visible !== false);
+    const piers = visible.filter(m => isPierModule(m));
+    if (piers.length === 0) return [];
+    const blueprintPose = (m) => {
+      const o = m.userData;
+      if (!o?.originalPosition || !o?.originalRotation) return null;
+      const q = new THREE.Quaternion().setFromEuler(computeModuleGroupRotation(o.originalRotation.yaw, o.originalRotation.pitch, o.originalRotation.roll));
+      return new THREE.Matrix4().compose(o.originalPosition, q, new THREE.Vector3(1, 1, 1));
+    };
+    const carried = new Set();
+    const moved = [];
+    for (const pier of piers) {
+      const mount = visible.find(m => !carried.has(m) && isPierMount(m, pier, this));
+      if (!mount) continue;
+      carried.add(mount);
+      const pp = blueprintPose(pier), mp = blueprintPose(mount);
+      if (!pp || !mp) continue;
+      pier.updateMatrix();
+      const target = pier.matrix.clone().multiply(pp.invert().multiply(mp));
+      const pos = new THREE.Vector3(), q = new THREE.Quaternion(), scale = new THREE.Vector3();
+      target.decompose(pos, q, scale);
+      if (mount.position.distanceTo(pos) < 0.5 && mount.quaternion.angleTo(q) < 1e-4) continue;
+      mount.position.copy(pos);
+      mount.quaternion.copy(q);
+      mount.updateMatrixWorld(true);
+      moved.push(mount);
+    }
+    if (moved.length === 0) return moved;
+    // What the mounts landed on moves off them
+    const pCfg = this.currentPlotConfig || getCurrentPlotConfig();
+    if (pCfg && pCfg.enabled !== false) {
+      const pb = getPlotBoundingBox(pCfg);
+      const box = (m) => this.getModuleWorldBoundingBox(m);
+      const hit = (a, b) => Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > 1e-3 &&
+        Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > 1e-3 &&
+        Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > 1e-3;
+      const done = new Set();
+      for (const mount of moved) {
+        const mb = box(mount);
+        for (const o of visible) {
+          if (o === mount || done.has(o) || carried.has(o) || isPierModule(o) || isFixed(o) || !hit(mb, box(o))) continue;
+          const g = o.userData?.snapGroup;
+          const unit = g === undefined ? [o] : visible.filter(m => m.userData?.snapGroup === g);
+          if (unit.some(m => carried.has(m) || isFixed(m))) continue;
+          unit.forEach(m => done.add(m));
+          moveModulesClear(unit, mods, pb, this, { gap });
+        }
+      }
+    }
+    // The plan follows (the modules moved off them are synced by moveModulesClear)
+    for (const m of mods) {
+      const planMod = this.currentPlan?.modules?.find(pm => pm.index === m.userData?.index);
+      if (!planMod || !moved.includes(m)) continue;
+      planMod.position = { x: Math.round(m.position.x), y: Math.round(m.position.y), z: Math.round(-m.position.z) };
+      const r = this.getModuleCalculatedRotation(m.userData.index);
+      if (r) planMod.rotation = { yaw: r.yaw, pitch: r.pitch, roll: r.roll };
+    }
+    return moved;
   }
 
   placeLayout(key, name, activeEntries = null) {

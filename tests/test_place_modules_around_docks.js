@@ -587,4 +587,37 @@ console.log('  ✓ A pier_ter_harbor_02 ignores collisions with other piers; oth
   console.log('  ✓ A pier\'s mount may stay in that pier\'s zones; any other module, or a mount of another pier, moves out');
 }
 
+// --- Test 17: a layout carries each pier's mount with its pier, in their blueprint pose; what the
+// mount lands on moves off it; the plan follows ---
+{
+  const pier = makePier(0, [2000, 0, 0]);
+  const mount = makeModule(20, 'struct_ter_base_02_macro', [600, 150, 300], [1700, 0, 0]);
+  mount.rotation.copy(computeModuleGroupRotation(90, 0, 0));
+  // the blueprint pose of both (what the loader records)
+  pier.userData.originalPosition = pier.position.clone();
+  pier.userData.originalRotation = { yaw: 180, pitch: 0, roll: 0 };
+  mount.userData.originalPosition = mount.position.clone();
+  mount.userData.originalRotation = { yaw: 90, pitch: 0, roll: 0 };
+  const mods = [pier, mount];
+  for (let i = 0; i < 10; i++) mods.push(makeModule(1 + i, 'prod_gen_energycells_macro', [700, 300, 700], [2500 + (i % 5) * 400, 0, Math.floor(i / 5) * 400]));
+  const v = makeViewer(mods);
+  v.updatePlotBoxViolations = () => {};
+  v.getModuleInitialSize = (m) => m.userData.initialSize;
+  v.currentPlan.modules.find(pm => pm.index === 0).predecessor = { index: 20, connection: 'connectionsnap002' };
+  v.modulesGroup.updateMatrixWorld(true);
+  const relOf = () => { pier.updateMatrix(); mount.updateMatrix(); return pier.matrix.clone().invert().multiply(mount.matrix); };
+  const rel0 = relOf();
+  const pierAt = pier.position.clone();
+  v.settlePierZonesAfterLayout();
+  assert.ok(pier.position.distanceTo(pierAt) > 1, 'the layout moved the pier');
+  const rel1 = relOf();
+  const p0 = new THREE.Vector3().setFromMatrixPosition(rel0), p1 = new THREE.Vector3().setFromMatrixPosition(rel1);
+  const q0 = new THREE.Quaternion().setFromRotationMatrix(rel0), q1 = new THREE.Quaternion().setFromRotationMatrix(rel1);
+  assert.ok(p0.distanceTo(p1) < 1 && q0.angleTo(q1) < 1e-3, 'the mount is back on its pier as in the blueprint');
+  for (const o of mods) if (o !== mount && !panel.isPierModule(o)) assert.ok(!overlaps(wbox(v, mount), wbox(v, o)), `nothing left on the mount (#${o.userData.index})`);
+  const pm = v.currentPlan.modules.find(m => m.index === 20);
+  assert.deepStrictEqual([pm.position.x, pm.position.y, pm.position.z], [Math.round(mount.position.x), Math.round(mount.position.y), Math.round(-mount.position.z)], 'the plan has the mount\'s new place');
+  console.log('  ✓ A layout carries each pier\'s mount with its pier, as in the blueprint');
+}
+
 console.log('✓ Verified: docks first, then the remaining modules placed with overlap checks against docks, pier zones and placed modules.');

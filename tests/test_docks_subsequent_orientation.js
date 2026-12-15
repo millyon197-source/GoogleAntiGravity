@@ -10,9 +10,12 @@ import {
   createUnifiedLayersCard,
   initModuleDisplayPanel,
   getPlotBoundingBox,
-  isDocksVerticalAppliedToCurrentPlan
+  isDocksVerticalAppliedToCurrentPlan,
+  isPierModule,
+  isPierMount
 } from '../src/module-display-panel.js';
 import { StationViewer } from '../src/viewer.js';
+import { computeModuleGroupRotation } from '../packages/adapter-three/src/math/rotation-math.js';
 import { parseConstructionPlan, readBlueprintXml, resolveBlueprintXmlPath } from '../packages/adapter-xml/src/index.js';
 
 console.log('--- Testing Subsequent Drop-Down Selection of Vertical Orientation ---');
@@ -97,11 +100,31 @@ vertSelect.dispatchEvent(new dom.window.Event('change'));
 console.log('After selecting center, dock Y:', dockMesh.position.y);
 assert.strictEqual(dockMesh.position.y, expectedCenterY, `Dock Y must be moved to center (${expectedCenterY})`);
 assert.strictEqual(isDocksVerticalAppliedToCurrentPlan(), true, 'Orientation must be marked as applied');
+// (a dock area a pier is mounted on, here #2 under the pier, is carried with its pier instead:
+// carryPierMounts puts it back onto the pier as in the blueprint)
+const piersNow = viewer.modulesGroup.children.filter(m => isPierModule(m));
+let mountsSeen = 0;
 for (const area of viewer.modulesGroup.children.filter(m => m.userData.macro.includes('dockarea'))) {
   const b = viewer.getModuleWorldBoundingBox(area);
+  const pier = piersNow.find(pr => isPierMount(area, pr, viewer));
+  if (pier) {
+    mountsSeen++;
+    // their pose relative to each other is the blueprint's
+    const blueprint = (m) => new THREE.Matrix4().compose(m.userData.originalPosition,
+      new THREE.Quaternion().setFromEuler(computeModuleGroupRotation(m.userData.originalRotation.yaw, m.userData.originalRotation.pitch, m.userData.originalRotation.roll)),
+      new THREE.Vector3(1, 1, 1));
+    pier.updateMatrix(); area.updateMatrix();
+    const relNow = pier.matrix.clone().invert().multiply(area.matrix);
+    const relBlueprint = blueprint(pier).invert().multiply(blueprint(area));
+    const off = new THREE.Vector3().setFromMatrixPosition(relNow).distanceTo(new THREE.Vector3().setFromMatrixPosition(relBlueprint));
+    const turn = new THREE.Quaternion().setFromRotationMatrix(relNow).angleTo(new THREE.Quaternion().setFromRotationMatrix(relBlueprint));
+    assert.ok(off < 1 && turn < 1e-3, `dock area #${area.userData.index} stays on pier #${pier.userData.index}, its mount, as in the blueprint (off ${off.toFixed(1)} m)`);
+    continue;
+  }
   const onWall = Math.abs(b.max.x - pBounds.maxX) < 1 || Math.abs(b.min.x - pBounds.minX) < 1 || Math.abs(b.max.z - pBounds.maxZ) < 1 || Math.abs(b.min.z - pBounds.minZ) < 1;
   assert.ok(onWall, `dock area #${area.userData.index} against an outside wall`);
 }
+assert.strictEqual(mountsSeen, 1, 'the Docks plan\'s pier is mounted on one dock area');
 
 console.log('--- Step 4: Subsequent dropdown selection of "top" ---');
 vertSelect.value = 'top';
