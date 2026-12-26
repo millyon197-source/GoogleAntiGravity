@@ -200,6 +200,22 @@ console.log('  ✓ Big plans: the column stops at maxHeight, the frame at maxRad
     assert.ok(Math.abs(norm((vm.yaw - vp.yaw) - (mt.rotation.yaw - pier.rotation.yaw))) < 0.5, 'and turned with it');
   }
 }
+{
+  // Two modules make a row: pairs on their own floors, 400 or 800 m apart, are rows; single modules are not
+  const mod = (index, x, y, z) => ({ index, key: index, macro: 'prod_gen_graphene_macro', category: 'production', isPier: false, position: { x, y, z }, rotation: { yaw: 0, pitch: 0, roll: 0 } });
+  const pairs = [mod(1, 0, 0, 0), mod(2, 0, 0, 400), mod(3, 900, -800, 0), mod(4, 900, -800, 800), mod(5, 300, -1600, 0), mod(6, 300, -1600, 400)];
+  const l2 = detectStationPatterns(pairs).linear;
+  assert.ok(l2.present && l2.rows === 3 && l2.inRows === 6, 'rows of two count');
+  assert.strictEqual(l2.direction, 0, 'along z');
+  assert.strictEqual(l2.step, 400);
+  // the heights are the defaults here (no spine to measure them from), so the label leaves them out
+  assert.deepStrictEqual([l2.layers.production.above, l2.layers.production.below], [600, -600], 'default heights');
+  assert.strictEqual(describeStationPatterns({ ...p, linear: l2 }).linear, '6 of 6 modules in 3 rows, every 400 m');
+  const singles = pairs.filter(m => m.index % 2);
+  assert.ok(!detectStationPatterns(singles).linear.present, 'one module is no row');
+  // ... and plans that are not built in rows still are not
+  assert.ok(!p.linear.present && !detectStationPatterns(planOf('A390_3 TURRENT COMPONENTS.xml')).linear.present, 'A600 and A390 are still not row-built');
+}
 console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m, rebuilt as it was or (Fresh Rows) as new rows; A600 laid out as rows without overlaps');
 
 // --- 7. The Radial Pattern and Row Pattern decorators in the Layout panel ---

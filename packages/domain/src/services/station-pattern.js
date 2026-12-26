@@ -23,6 +23,10 @@
  */
 
 const TOL = 30;
+/** The fewest modules that make a row (the linear pattern). */
+const MIN_ROW = 2;
+/** The fewest modules in a row its layer's height and pitch are measured from: a pair's one gap says little. */
+const MIN_MEASURED_ROW = 4;
 
 const norm = (a) => { let d = ((a % 360) + 360) % 360; if (d > 180) d -= 360; return d; };
 const heading = (x, z) => Math.atan2(x, z) * 180 / Math.PI;
@@ -214,10 +218,11 @@ export function detectStationPatterns(modules) {
 
 /**
  * The rows of a blueprint: the direction most same-macro modules on one level line up along, the
- * step their spacing is a multiple of, and the rows (4 or more of a category on one level and one
+ * step their spacing is a multiple of, and the rows (MIN_ROW or more of a category on one level and one
  * line, mostly on the step). Present when at least half the modules are in such rows. Each
  * category's layer: how far above and below the nearest structure row (the spine) its rows are,
- * their usual pitch, and how the modules turn from the row's direction.
+ * their usual pitch, and how the modules turn from the row's direction; measured from the rows of
+ * MIN_MEASURED_ROW or more, the defaults where there are none.
  */
 function detectLinearRows(M) {
   const out = clone(DEFAULT_STATION_PATTERN.linear);
@@ -239,10 +244,10 @@ function detectLinearRows(M) {
   for (const m of M) { const k = `${m.category}|${Math.round(m.position.y / 40)}|${Math.round(V(m.position) / 40)}`; (lines.get(k) || lines.set(k, []).get(k)).push(m); }
   const cand = [];
   for (const ms of lines.values()) {
-    if (ms.length < 4) continue;
+    if (ms.length < MIN_ROW) continue;
     const us = ms.map(m => U(m.position)).sort((a, b) => a - b);
     const g = us.slice(1).map((u, i) => u - us[i]).filter(d => d > 100);
-    if (g.length >= 3) cand.push({ ms, us, g });
+    if (g.length >= MIN_ROW - 1) cand.push({ ms, us, g });
   }
   const gaps = cand.flatMap(r => r.g);
   if (!gaps.length) return out;
@@ -263,10 +268,11 @@ function detectLinearRows(M) {
   // (without the rows, the direction and step stay the defaults: a few rows say little)
   if (!out.present) return out;
   out.direction = dir; out.step = step;
-  const spines = rows.filter(r => r.category === 'structure');
+  const measured = rows.filter(r => r.n >= MIN_MEASURED_ROW);
+  const spines = measured.filter(r => r.category === 'structure');
   if (spines.length) out.spineLength = Math.round(Math.max(...spines.map(r => r.u1 - r.u0)));
-  for (const cat of new Set(rows.map(r => r.category))) {
-    const mine = rows.filter(r => r.category === cat);
+  for (const cat of new Set(measured.map(r => r.category))) {
+    const mine = measured.filter(r => r.category === cat);
     const L = out.layers[cat] || (out.layers[cat] = { above: null, below: null, pitch: step, yawOffset: -90 });
     L.pitch = mode(mine.flatMap(r => Array(r.n).fill(r.pitch)), 10);
     L.yawOffset = mode(mine.flatMap(r => Array(r.n).fill(r.yawOffset)), 5);
@@ -277,7 +283,9 @@ function detectLinearRows(M) {
         .sort((a, b) => Math.abs(a.y - r.y) - Math.abs(b.y - r.y))[0];
       return s ? Math.round(r.y - s.y) : null;
     }).filter(d => d !== null && d !== 0);
+    if (!spines.length) continue; // nothing to measure the heights from
     const up = dys.filter(d => d > 0), down = dys.filter(d => d < 0);
+    L.measured = true; // (the blueprint's own heights, not the defaults)
     L.above = up.length ? mode(up, 10) : null;
     L.below = down.length ? mode(down, 10) : null;
   }
@@ -292,7 +300,7 @@ function detectLinearRows(M) {
 export function describeStationPatterns(p) {
   const r = (x) => Math.round(x);
   const s = p.spokes, h = p.helix, y = p.symmetry, g = p.ring, l = p.linear || DEFAULT_STATION_PATTERN.linear;
-  const layer = (c, word) => { const L = l.layers?.[c]; if (!L) return null; const at = [L.above != null ? `${r(L.above)} m above` : null, L.below != null ? `${r(-L.below)} m below` : null].filter(Boolean).join(' and '); return at ? `${word} ${at}` : null; };
+  const layer = (c, word) => { const L = l.layers?.[c]; if (!L || (l.present && !L.measured)) return null; const at = [L.above != null ? `${r(L.above)} m above` : null, L.below != null ? `${r(-L.below)} m below` : null].filter(Boolean).join(' and '); return at ? `${word} ${at}` : null; };
   const layers = [layer('habitation', 'habitats'), layer('production', 'production')].filter(Boolean).join(', ');
   return {
     linear: l.present ? `${l.inRows} of ${l.total} modules in ${l.rows} rows, every ${r(l.step)} m${layers ? `; ${layers} the spine` : ''}` : `not seen (uses rows every ${r(l.step)} m${layers ? `, ${layers} the spine` : ''})`,
