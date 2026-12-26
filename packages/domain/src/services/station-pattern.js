@@ -216,10 +216,39 @@ export function detectStationPatterns(modules) {
   return out;
 }
 
+/** The rows along one direction (degrees): their step, the rows, and how many modules are in them; null without any. */
+function rowsAlong(M, dir) {
+  const h = dir * Math.PI / 180, ux = Math.sin(h), uz = Math.cos(h);
+  const U = (q) => q.x * ux + q.z * uz, V = (q) => -q.x * uz + q.z * ux;
+  const lines = new Map();
+  for (const m of M) { const k = `${m.category}|${Math.round(m.position.y / 40)}|${Math.round(V(m.position) / 40)}`; (lines.get(k) || lines.set(k, []).get(k)).push(m); }
+  const cand = [];
+  for (const ms of lines.values()) {
+    if (ms.length < MIN_ROW) continue;
+    const us = ms.map(m => U(m.position)).sort((a, b) => a - b);
+    const g = us.slice(1).map((u, i) => u - us[i]).filter(d => d > 100);
+    if (g.length >= MIN_ROW - 1) cand.push({ ms, us, g });
+  }
+  const gaps = cand.flatMap(r => r.g);
+  if (!gaps.length) return null;
+  const first = mode(gaps, 10);
+  const fits = (c) => gaps.filter(d => Math.abs(d / c - Math.round(d / c)) * c < 25).length / gaps.length;
+  // the largest step most gaps are a multiple of
+  const step = [first, first / 2, first / 4].find(c => c >= 150 && fits(c) >= 0.7) || first;
+  const onStep = (d) => Math.abs(d / step - Math.round(d / step)) * step < 25;
+  const rows = cand.filter(r => r.g.filter(onStep).length / r.g.length >= 0.7).map(r => ({
+    category: r.ms[0].category, y: median(r.ms.map(m => m.position.y)), v: median(r.ms.map(m => V(m.position))),
+    u0: r.us[0], u1: r.us[r.us.length - 1], n: r.ms.length, pitch: mode(r.g, 10), yawOffset: mode(r.ms.map(m => norm(yawOf(m) - dir)), 5)
+  }));
+  const inRows = rows.reduce((t, r) => t + r.n, 0);
+  return { dir, step, rows, inRows };
+}
+
 /**
- * The rows of a blueprint: the direction most same-macro modules on one level line up along, the
- * step their spacing is a multiple of, and the rows (MIN_ROW or more of a category on one level and one
- * line, mostly on the step). Present when at least half the modules are in such rows. Each
+ * The rows of a blueprint: the direction that puts the most modules in rows (of those same-macro
+ * modules on one level commonly line up along, and the ones square to them), the step their spacing
+ * is a multiple of, and the rows (MIN_ROW or more of a category on one level and one line, mostly on
+ * the step). Present when at least half the modules are in such rows. Each
  * category's layer: how far above and below the nearest structure row (the spine) its rows are,
  * their usual pitch, and how the modules turn from the row's direction; measured from the rows of
  * MIN_MEASURED_ROW or more, the defaults where there are none.
@@ -237,30 +266,17 @@ function detectLinearRows(M) {
     hs.push(((heading(dx, dz) % 180) + 180) % 180);
   }
   if (!hs.length) return out;
-  const dir = (mode(hs, 5) + 180) % 180;
-  const h = dir * Math.PI / 180, ux = Math.sin(h), uz = Math.cos(h);
-  const U = (q) => q.x * ux + q.z * uz, V = (q) => -q.x * uz + q.z * ux;
-  const lines = new Map();
-  for (const m of M) { const k = `${m.category}|${Math.round(m.position.y / 40)}|${Math.round(V(m.position) / 40)}`; (lines.get(k) || lines.set(k, []).get(k)).push(m); }
-  const cand = [];
-  for (const ms of lines.values()) {
-    if (ms.length < MIN_ROW) continue;
-    const us = ms.map(m => U(m.position)).sort((a, b) => a - b);
-    const g = us.slice(1).map((u, i) => u - us[i]).filter(d => d > 100);
-    if (g.length >= MIN_ROW - 1) cand.push({ ms, us, g });
+  // the common directions (to 5°), the one with the most aligned pairs first (it wins a tie)
+  const bins = new Map();
+  for (const a of hs) { const k = (Math.round(a / 5) * 5) % 180; bins.set(k, (bins.get(k) || 0) + 1); }
+  const common = [...bins].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
+  let best = null;
+  for (const d of common.flatMap(a => [a, (a + 90) % 180])) {
+    const r = rowsAlong(M, d);
+    if (r && (!best || r.inRows > best.inRows)) best = r;
   }
-  const gaps = cand.flatMap(r => r.g);
-  if (!gaps.length) return out;
-  const first = mode(gaps, 10);
-  const fits = (c) => gaps.filter(d => Math.abs(d / c - Math.round(d / c)) * c < 25).length / gaps.length;
-  // the largest step most gaps are a multiple of
-  const step = [first, first / 2, first / 4].find(c => c >= 150 && fits(c) >= 0.7) || first;
-  const onStep = (d) => Math.abs(d / step - Math.round(d / step)) * step < 25;
-  const rows = cand.filter(r => r.g.filter(onStep).length / r.g.length >= 0.7).map(r => ({
-    category: r.ms[0].category, y: median(r.ms.map(m => m.position.y)), v: median(r.ms.map(m => V(m.position))),
-    u0: r.us[0], u1: r.us[r.us.length - 1], n: r.ms.length, pitch: mode(r.g, 10), yawOffset: mode(r.ms.map(m => norm(yawOf(m) - dir)), 5)
-  }));
-  const inRows = rows.reduce((t, r) => t + r.n, 0);
+  if (!best) return out;
+  const { dir, step, rows, inRows } = best;
   out.rows = rows.length; out.inRows = inRows; out.total = M.length;
   out.present = rows.length >= 2 && inRows / M.length >= 0.5;
   const xs = M.map(m => m.position.x), zs = M.map(m => m.position.z);

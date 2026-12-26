@@ -211,6 +211,12 @@ console.log('  ✓ Big plans: the column stops at maxHeight, the frame at maxRad
   // the heights are the defaults here (no spine to measure them from), so the label leaves them out
   assert.deepStrictEqual([l2.layers.production.above, l2.layers.production.below], [600, -600], 'default heights');
   assert.strictEqual(describeStationPatterns({ ...p, linear: l2 }).linear, '6 of 6 modules in 3 rows, every 400 m');
+  // The direction is the one with the most modules in rows, not the most aligned pairs: one row of 8
+  // along z has 28 pairs, but the six rows of two along x hold 12 modules
+  const mixed = [...Array(8)].map((_, i) => mod(i + 1, 0, 0, i * 400));
+  for (let i = 0; i < 6; i++) mixed.push(mod(9 + 2 * i, 0, -800 * (i + 1), 0), mod(10 + 2 * i, 800, -800 * (i + 1), 0));
+  const lm = detectStationPatterns(mixed).linear;
+  assert.ok(lm.present && lm.direction === 90 && lm.rows === 6 && lm.inRows === 12, 'the direction with the most modules in rows');
   const singles = pairs.filter(m => m.index % 2);
   assert.ok(!detectStationPatterns(singles).linear.present, 'one module is no row');
   // ... and plans that are not built in rows still are not
