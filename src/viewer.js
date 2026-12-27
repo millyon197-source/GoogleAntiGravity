@@ -1547,6 +1547,9 @@ export class StationViewer {
       loaderBanner.style.display = 'none';
     }
 
+    // The blueprint's plot (the default one, or the one saved for it) contains all its modules
+    if (isBlueprintModeActive()) this.growPlotToModules();
+
     // Auto-center camera to fit the loaded station bounds
     this.fitCameraToStation();
     this.restoreFullPlanGrid();
@@ -4674,6 +4677,55 @@ export class StationViewer {
   }
 
   /**
+   * The plot extents (km) that fit every visible module, per axis, and whether each axis of the
+   * current plot already contains them. Null without modules.
+   * @returns {{ x: object, y: object, z: object, contained: { x: boolean, y: boolean, z: boolean } }|null}
+   */
+  fittedPlotAxes() {
+    const box = new THREE.Box3();
+    (this.modulesGroup?.children || []).forEach(mod => {
+      if (!mod || !mod.visible) return;
+      const b = this.getModuleWorldBoundingBox(mod);
+      if (b && !b.isEmpty()) box.union(b);
+    });
+    if (box.isEmpty()) return null;
+    const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
+    const EPS = 0.5; // matches violation tolerance (meters)
+    const fitAxis = (plusM, minusM) => {
+      const { plus, minus, fits } = PlotBounds.fitAxis(plusM, minusM, EPS);
+      if (!fits) console.warn('[Viewer] Modules exceed the 20 km plot limit on an axis; plot BB clamped.');
+      return { plus, minus };
+    };
+    // Three.js Z is inverted relative to plan Z: minZ = -plusZ*1000, maxZ = minusZ*1000
+    return {
+      x: fitAxis(box.max.x, -box.min.x),
+      y: fitAxis(box.max.y, -box.min.y),
+      z: fitAxis(-box.min.z, box.max.z),
+      contained: {
+        x: box.min.x >= pb.minX - EPS && box.max.x <= pb.maxX + EPS,
+        y: box.min.y >= pb.minY - EPS && box.max.y <= pb.maxY + EPS,
+        z: box.min.z >= pb.minZ - EPS && box.max.z <= pb.maxZ + EPS
+      }
+    };
+  }
+
+  /**
+   * Refits each axis of the plot where a module sticks out; an axis that contains the modules keeps
+   * its extents, and a plot switched off stays off.
+   * @returns {boolean} whether the plot changed
+   */
+  growPlotToModules() {
+    const cfg = JSON.parse(JSON.stringify(this.currentPlotConfig || getCurrentPlotConfig() || DEFAULT_PLOT_CONFIG));
+    if (cfg.enabled === false) return false;
+    const fitted = this.fittedPlotAxes();
+    const out = fitted ? ['x', 'y', 'z'].filter(k => !fitted.contained[k]) : [];
+    if (out.length === 0) return false;
+    for (const k of out) cfg[k] = fitted[k];
+    setPlotConfig(cfg, true);
+    return true;
+  }
+
+  /**
    * Shrink (or grow) the plot BB on all three axes as tightly as possible around
    * all visible modules without any module violating the resulting plot BB.
    * Plot extents are kilometres from the origin, each side rounded up to the next whole
@@ -4685,27 +4737,9 @@ export class StationViewer {
 
     const oldCfg = JSON.parse(JSON.stringify(this.currentPlotConfig || getCurrentPlotConfig() || DEFAULT_PLOT_CONFIG));
 
-    const box = new THREE.Box3();
-    this.modulesGroup.children.forEach(mod => {
-      if (!mod || !mod.visible) return;
-      const b = this.getModuleWorldBoundingBox(mod);
-      if (b && !b.isEmpty()) box.union(b);
-    });
-    if (box.isEmpty()) return;
-
-    const fitAxis = (plusM, minusM) => {
-      const { plus, minus, fits } = PlotBounds.fitAxis(plusM, minusM);
-      if (!fits) console.warn('[Viewer] Modules exceed the 20 km plot limit on an axis; plot BB clamped.');
-      return { plus, minus };
-    };
-
-    // Three.js Z is inverted relative to plan Z: minZ = -plusZ*1000, maxZ = minusZ*1000
-    const newCfg = {
-      enabled: true,
-      x: fitAxis(box.max.x, -box.min.x),
-      y: fitAxis(box.max.y, -box.min.y),
-      z: fitAxis(-box.min.z, box.max.z)
-    };
+    const fitted = this.fittedPlotAxes();
+    if (!fitted) return;
+    const newCfg = { enabled: true, x: fitted.x, y: fitted.y, z: fitted.z };
 
     const isDifferent = (
       oldCfg.x.plus !== newCfg.x.plus ||

@@ -73,4 +73,14 @@ assert.deepStrictEqual([moves[0]?.operation, moves[0]?.toConfig.y], ['diamond_fi
 assert.deepStrictEqual(panel.loadPlotConfig().y, { plus: 1.5, minus: 18.5 }, 'saved and loaded as it is');
 console.log('  ✓ the lowest module of a 19.6 km station is inside');
 
+// 3. On load only the axes a module sticks out of change
+panel.initModuleDisplayPanel(v);
+const grow = (cfg) => { v.currentPlotConfig = cfg; const changed = v.growPlotToModules(); return [changed, changed ? panel.loadPlotConfig() : cfg]; };
+const ten = { plus: 10, minus: 10 };
+assert.deepStrictEqual(grow({ enabled: true, x: ten, z: ten, y: ten }), [true, { enabled: true, x: ten, z: ten, y: { plus: 1.5, minus: 18.5 } }], 'the default plot: Y refitted, X and Z kept');
+assert.deepStrictEqual(grow({ enabled: true, x: ten, z: ten, y: { plus: 2, minus: 18 } })[1].y, { plus: 1.5, minus: 18.5 }, 'a plot saved by the old Fit Plot');
+assert.strictEqual(grow({ enabled: true, x: ten, z: ten, y: { plus: 1.5, minus: 18.5 } })[0], false, 'a plot that contains the station is kept');
+assert.strictEqual(grow({ enabled: false, x: ten, z: ten, y: ten })[0], false, 'a plot switched off stays off');
+console.log('  ✓ on load, the plot grows on the axes a module sticks out of');
+
 console.log('\n[SUCCESS] Fit Plot contains every module');

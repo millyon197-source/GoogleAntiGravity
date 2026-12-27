@@ -138,6 +138,9 @@ assert.ok(
   loadedDockGroup.position.y > 5000,
   `Module outside plot Y (${loadedDockGroup.position.y}) must not be clamped upon blueprint load`
 );
+// ... instead the plot grew around it: every module is inside the blueprint's BB
+assert.deepStrictEqual(viewer.modulesGroup.children.filter(m => viewer.isModuleOutsidePlot(m)).map(m => m.userData.macro), [], 'every module is inside the plot after the load');
+assert.ok(viewer.currentPlotConfig.y.plus > 5, 'the plot grew');
 console.log('✓ Verified: Modules outside plot boundary are not clamped upon blueprint load.');
 
 // 7. Verify all modules in the blueprint match their authored positions
