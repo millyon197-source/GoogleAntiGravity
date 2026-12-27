@@ -52,49 +52,70 @@ assert.strictEqual(getActiveActionableElements().length, 0, 'Active actionable e
 console.log('✓ Actionable panel starts empty at first');
 
 // 2. Select element: only it is added to the Actionable Panel
-// Add "Pad (+50m)" from Spacing & Offset (index 2)
-const elemPad50 = addActionableElement('spacing-offset', 2);
-assert.ok(elemPad50);
-assert.strictEqual(elemPad50.decoratorName, 'Spacing & Offset');
-assert.strictEqual(elemPad50.elementName, 'Pad (+50m)');
+// Add "Ground Floor" from Alignment Anchor (index 1)
+const elemAnchor1 = addActionableElement('alignment-anchor', 1);
+assert.ok(elemAnchor1);
+assert.strictEqual(elemAnchor1.decoratorName, 'Alignment Anchor');
+assert.strictEqual(elemAnchor1.elementName, 'Ground Floor');
 
 const currentElements1 = getActiveActionableElements();
 assert.strictEqual(currentElements1.length, 1, 'Only the single selected element should be added to Actionable Panel');
-assert.strictEqual(currentElements1[0].elementName, 'Pad (+50m)');
-assert.strictEqual(currentElements1[0].decoratorName, 'Spacing & Offset');
-console.log('✓ Only selected element "Pad (+50m)" added to Actionable Panel (carrying heading "Spacing & Offset")');
+assert.strictEqual(currentElements1[0].elementName, 'Ground Floor');
+assert.strictEqual(currentElements1[0].decoratorName, 'Alignment Anchor');
+console.log('✓ Only selected element "Ground Floor" added to Actionable Panel (carrying heading "Alignment Anchor")');
 
-// 3. Add second element: "Planar Row" from Layout Mode (index 1)
-const elemPlanar = addActionableElement('layout-mode', 1);
-assert.ok(elemPlanar);
-assert.strictEqual(elemPlanar.elementName, 'Planar Row');
+// 3. Add second element: "Linear Rows" from Row Pattern (index 0)
+const elemLinear = addActionableElement('row-pattern', 0);
+assert.ok(elemLinear);
+assert.strictEqual(elemLinear.elementName, 'Linear Rows');
 const currentElements2 = getActiveActionableElements();
 assert.strictEqual(currentElements2.length, 2);
-assert.strictEqual(currentElements2[1].elementName, 'Planar Row');
-console.log('✓ Added second element "Planar Row" (carrying heading "Layout Mode")');
+assert.strictEqual(currentElements2[1].elementName, 'Linear Rows');
+console.log('✓ Added second element "Linear Rows" (carrying heading "Row Pattern")');
 
-// 4. Conflict Resolution: Add "Grid Matrix" from Layout Mode (index 2)
-// Since Layout Mode can only have one active mode, it detects conflict with "Planar Row" and replaces it!
+// 4. Conflict Resolution: Add "Fresh Rows" from Row Pattern (index 1): one layout at a time, so it
+// conflicts with "Linear Rows" and replaces it
 const conflictCheck1 = detectElementConflicts({
-  id: 'layout-mode:layout-grid',
-  decoratorId: 'layout-mode',
-  decoratorName: 'Layout Mode',
-  elementId: 'layout-grid',
-  elementName: 'Grid Matrix'
+  id: 'row-pattern:pattern-linear-fresh',
+  decoratorId: 'row-pattern',
+  decoratorName: 'Row Pattern',
+  elementId: 'pattern-linear-fresh',
+  elementName: 'Fresh Rows'
 }, getActiveActionableElements());
-assert.strictEqual(conflictCheck1.hasConflict, true, 'Should detect conflict with existing Layout Mode');
-assert.strictEqual(conflictCheck1.conflicts[0].elementName, 'Planar Row');
+assert.strictEqual(conflictCheck1.hasConflict, true, 'Should detect conflict with the existing layout');
+assert.strictEqual(conflictCheck1.conflicts[0].elementName, 'Linear Rows');
 console.log(`✓ Conflict correctly detected: ${conflictCheck1.reason}`);
 
-const elemGrid = addActionableElement('layout-mode', 2);
+addActionableElement('row-pattern', 1);
 const currentElements3 = getActiveActionableElements();
-assert.strictEqual(currentElements3.length, 2, 'Actionable list should replace conflicting Layout Mode');
-assert.ok(currentElements3.some(e => e.elementName === 'Grid Matrix'), 'Grid Matrix should be in actionable list');
-assert.ok(!currentElements3.some(e => e.elementName === 'Planar Row'), 'Planar Row should have been removed due to conflict');
-console.log('✓ Conflict resolved: "Grid Matrix" replaced "Planar Row" in actionable list');
+assert.strictEqual(currentElements3.length, 2, 'Actionable list should replace the conflicting layout');
+assert.ok(currentElements3.some(e => e.elementName === 'Fresh Rows'), 'Fresh Rows should be in actionable list');
+assert.ok(!currentElements3.some(e => e.elementName === 'Linear Rows'), 'Linear Rows should have been removed due to conflict');
+console.log('✓ Conflict resolved: "Fresh Rows" replaced "Linear Rows" in actionable list');
+
+// 4b. Alignment Anchor permits one element: another replaces it
+addActionableElement('alignment-anchor', 2);
+assert.deepStrictEqual(getActiveActionableElements().filter(e => e.decoratorId === 'alignment-anchor').map(e => e.elementName), ['Bounding Center']);
+
+// 4c. The decorators the palette no longer has cannot be added, and a saved configuration or
+// pipeline from before loses them
+{
+  const removed = ['layout-mode', 'spacing-offset', 'module-scope'];
+  const before = getActiveActionableElements().length;
+  for (const id of removed) assert.strictEqual(addActionableElement(id, 0), null, `${id} cannot be added`);
+  assert.strictEqual(getActiveActionableElements().length, before);
+  const savedPipeline = mockStorage[ACTIONABLE_ELEMENTS_STORAGE_KEY], savedConfig = mockStorage.x4_module_display_panel_config;
+  mockStorage[ACTIONABLE_ELEMENTS_STORAGE_KEY] = JSON.stringify([...removed, 'alignment-anchor'].map(id => ({ id: `${id}:x`, decoratorId: id, elementId: 'x' })));
+  assert.deepStrictEqual(loadActionableElements().map(e => e.decoratorId), ['alignment-anchor'], 'a saved pipeline loses them');
+  const old = JSON.parse(JSON.stringify(DEFAULT_DISPLAY_VALUES)).filter(v => v.id !== 'layers');
+  mockStorage.x4_module_display_panel_config = JSON.stringify([...removed.map(id => ({ id, name: id, checkboxes: [{ id: 'x', name: 'X', checked: true }] })), ...old]);
+  assert.deepStrictEqual(loadDisplayPanelConfig().map(v => v.id), ['layers', 'alignment-anchor', 'station-pattern', 'row-pattern'], 'a saved configuration loses them');
+  for (const [k, v] of [[ACTIONABLE_ELEMENTS_STORAGE_KEY, savedPipeline], ['x4_module_display_panel_config', savedConfig]]) { if (v === undefined) delete mockStorage[k]; else mockStorage[k] = v; }
+  console.log('✓ Layout Mode, Spacing & Offset and Module Scope are gone, also from saved settings');
+}
 
 // 5. Cross-Decorator Conflict Resolution:
-// Adding "Blueprint" (Order of Layout) conflicts with procedural Layout Modes
+// Adding "Blueprint" (Order of Layout) conflicts with the pattern layouts
 const conflictCheck2 = detectElementConflicts({
   id: 'order-of-layout:layout-blueprint',
   decoratorId: 'order-of-layout',
@@ -102,15 +123,15 @@ const conflictCheck2 = detectElementConflicts({
   elementId: 'layout-blueprint',
   elementName: 'Blueprint'
 }, getActiveActionableElements());
-assert.strictEqual(conflictCheck2.hasConflict, true, 'Blueprint should detect conflict with procedural Layout Mode');
-assert.strictEqual(conflictCheck2.conflicts[0].elementName, 'Grid Matrix');
+assert.strictEqual(conflictCheck2.hasConflict, true, 'Blueprint should detect conflict with a pattern layout');
+assert.strictEqual(conflictCheck2.conflicts[0].elementName, 'Fresh Rows');
 console.log(`✓ Cross-decorator conflict correctly detected: ${conflictCheck2.reason}`);
 
 const elemBlueprint = addActionableElement('order-of-layout', 0);
 const currentElements4 = getActiveActionableElements();
 assert.ok(currentElements4.some(e => e.elementName === 'Blueprint'));
-assert.ok(!currentElements4.some(e => e.elementName === 'Grid Matrix'), 'Grid Matrix replaced by Blueprint mode');
-console.log('✓ Conflict resolved: "Blueprint" replaced procedural Layout Mode');
+assert.ok(!currentElements4.some(e => e.elementName === 'Fresh Rows'), 'Fresh Rows replaced by Blueprint mode');
+console.log('✓ Conflict resolved: "Blueprint" replaced the pattern layout');
 
 // 6. Layer Palette additions: Order of addition establishes order of evaluation
 // Add "Docks" (first addition clicked -> Layer 1)
@@ -197,8 +218,8 @@ assert.strictEqual(getActiveActionableElements().length, 0);
 console.log('✓ Cleared actionable panel back to empty state');
 
 // 10. Test dropdown state helpers
-setActiveDropdownDecoratorId('spacing-offset');
-assert.strictEqual(getActiveDropdownDecoratorId(), 'spacing-offset');
+setActiveDropdownDecoratorId('alignment-anchor');
+assert.strictEqual(getActiveDropdownDecoratorId(), 'alignment-anchor');
 setActiveDropdownDecoratorId(null);
 assert.strictEqual(getActiveDropdownDecoratorId(), null);
 console.log('✓ Dropdown state helpers verified');
@@ -429,12 +450,12 @@ assert.strictEqual(mockPlanName.textContent, 'Argon Station Megaplex Alpha', 'pl
 assert.strictEqual(mockSampleLabel.textContent, 'Argon Station Megaplex Alpha', 'sample-dropdown-current-label should be reloaded with blueprint name');
 console.log('✓ reloadBlueprintName successfully refreshed plan name and dropdown label');
 
-// Add other actionable decorators (Spacing & Offset, Layers)
-const elemSpacing = addActionableElement('spacing-offset', 2); // Pad (+50m)
+// Add other actionable decorators (Alignment Anchor, Layers)
+const elemAnchor = addActionableElement('alignment-anchor', 1); // Ground Floor
 const elemDocks = addActionableElement('layers', 0); // Docks-1
 
 assert.strictEqual(getActiveActionableElements().length, 3);
-console.log('✓ Added Spacing & Offset and Layers alongside Blueprint in Actionable Panel');
+console.log('✓ Added Alignment Anchor and Layers alongside Blueprint in Actionable Panel');
 
 // Test createActionableElementCard rendering:
 // 1. Blueprint card should have is-blueprint-active and blueprint-reloaded-name
@@ -458,13 +479,13 @@ assert.ok(bpNameBadge, 'Blueprint card must contain .blueprint-reloaded-name bad
 assert.strictEqual(bpNameBadge.textContent, 'Argon Station Megaplex Alpha');
 console.log('✓ Blueprint actionable card displays reloaded name badge (.blueprint-reloaded-name)');
 
-// 2. Spacing card should have is-skipped-by-blueprint and badge-skipped-yellow
-const spacingCard = createActionableElementCard(elemSpacing, 1, 3);
-assert.strictEqual(spacingCard.classList.contains('is-skipped-by-blueprint'), true, 'Spacing card must have is-skipped-by-blueprint class');
-const spacingSkipBadge = findDescendantByClass(spacingCard, 'badge-skipped-yellow');
-assert.ok(spacingSkipBadge, 'Spacing card must contain .badge-skipped-yellow badge');
-assert.strictEqual(spacingSkipBadge.textContent, 'Skipped by Blueprint');
-console.log('✓ Spacing actionable card is marked skipped in yellow (.is-skipped-by-blueprint & .badge-skipped-yellow)');
+// 2. Anchor card should have is-skipped-by-blueprint and badge-skipped-yellow
+const anchorCard = createActionableElementCard(elemAnchor, 1, 3);
+assert.strictEqual(anchorCard.classList.contains('is-skipped-by-blueprint'), true, 'Anchor card must have is-skipped-by-blueprint class');
+const anchorSkipBadge = findDescendantByClass(anchorCard, 'badge-skipped-yellow');
+assert.ok(anchorSkipBadge, 'Anchor card must contain .badge-skipped-yellow badge');
+assert.strictEqual(anchorSkipBadge.textContent, 'Skipped by Blueprint');
+console.log('✓ Anchor actionable card is marked skipped in yellow (.is-skipped-by-blueprint & .badge-skipped-yellow)');
 
 // 3. Unified Layers card should have is-skipped-by-blueprint and badge-skipped-yellow
 const layersCard = createUnifiedLayersCard([elemDocks], 2);
@@ -482,10 +503,10 @@ const mockViewer = {
   }
 };
 
-// Applying spacing behavior when Order of Layout is Blueprint should be skipped
-applyModuleDisplayBehavior('spacing-offset', 'Pad (+50m)', 'pad-50', mockViewer);
-assert.strictEqual(viewerPlacementCalled, false, 'applyModuleDisplayBehavior must skip spacing-offset when Order of Layout is Blueprint');
-console.log('✓ applyModuleDisplayBehavior correctly skipped procedural placement for spacing-offset');
+// Applying the anchor when Order of Layout is Blueprint should be skipped
+applyModuleDisplayBehavior('alignment-anchor', 'Ground Floor', 'align-ground', mockViewer);
+assert.strictEqual(viewerPlacementCalled, false, 'applyModuleDisplayBehavior must skip alignment-anchor when Order of Layout is Blueprint');
+console.log('✓ applyModuleDisplayBehavior correctly skipped procedural placement for alignment-anchor');
 
 // Switch Order of Layout away from Blueprint (index 1: "Layers Order")
 const elemNonBpOrder = addActionableElement('order-of-layout', 1);
@@ -493,17 +514,17 @@ assert.strictEqual(elemNonBpOrder.elementName, 'Layers Order');
 assert.strictEqual(isOrderOfLayoutBlueprint(), false, 'isOrderOfLayoutBlueprint should be false when switched away from Blueprint');
 
 // After switching away from Blueprint, decorators should no longer be marked skipped:
-const spacingCardNormal = createActionableElementCard(elemSpacing, 1, 3);
-assert.strictEqual(spacingCardNormal.classList.contains('is-skipped-by-blueprint'), false, 'Spacing card should no longer be marked skipped');
-assert.strictEqual(findDescendantByClass(spacingCardNormal, 'badge-skipped-yellow'), null, 'Yellow skip badge should not be present');
+const anchorCardNormal = createActionableElementCard(elemAnchor, 1, 3);
+assert.strictEqual(anchorCardNormal.classList.contains('is-skipped-by-blueprint'), false, 'Anchor card should no longer be marked skipped');
+assert.strictEqual(findDescendantByClass(anchorCardNormal, 'badge-skipped-yellow'), null, 'Yellow skip badge should not be present');
 
 const layersCardNormal = createUnifiedLayersCard([elemDocks], 2);
 assert.strictEqual(layersCardNormal.classList.contains('is-skipped-by-blueprint'), false, 'Layers card should no longer be marked skipped');
 assert.strictEqual(findDescendantByClass(layersCardNormal, 'badge-skipped-yellow'), null, 'Yellow skip badge should not be present');
 
-// Applying spacing behavior when Order of Layout is NOT Blueprint should execute
+// Applying the anchor when Order of Layout is NOT Blueprint should execute
 viewerPlacementCalled = false;
-applyModuleDisplayBehavior('spacing-offset', 'Pad (+50m)', 'pad-50', mockViewer);
+applyModuleDisplayBehavior('alignment-anchor', 'Ground Floor', 'align-ground', mockViewer);
 assert.strictEqual(viewerPlacementCalled, true, 'applyModuleDisplayBehavior must execute when Order of Layout is not Blueprint');
 console.log('✓ Switching away from Blueprint restored normal cyan styling and active decorator execution');
 

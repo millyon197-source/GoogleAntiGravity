@@ -249,15 +249,11 @@ console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m, rebu
   assert.deepStrictEqual(loaded.find(v => v.id === 'station-pattern').checkboxes.map(c => c.id), dec.checkboxes.map(c => c.id), 'the row elements leave Station Pattern');
   assert.strictEqual(loaded.find(v => v.id === 'station-pattern').name, 'Radial Pattern', 'a stored Station Pattern is renamed Radial Pattern');
   assert.deepStrictEqual(loaded.find(v => v.id === 'row-pattern').checkboxes.map(c => c.id), ['pattern-linear', 'pattern-linear-fresh'], 'and are in Row Pattern');
-  // The radial elements combine; a Layout Mode element and a pattern element replace each other
+  // The radial elements combine
   panel.clearActionableElements();
   panel.addActionableElement('station-pattern', 0);
   panel.addActionableElement('station-pattern', 1);
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-spokes', 'pattern-helix'], 'patterns combine');
-  panel.addActionableElement('layout-mode', 0);
-  assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.decoratorId), ['layout-mode'], 'a Layout Mode element replaces the patterns');
-  panel.addActionableElement('station-pattern', 3);
-  assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-ring'], 'a pattern replaces the Layout Mode element');
   // A row element and the radial patterns replace each other; so do the two row elements
   panel.addActionableElement('row-pattern', 0);
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-linear'], 'Linear Rows replaces the radial patterns');
@@ -267,8 +263,6 @@ console.log('  ✓ Linear rows: Prod Max found in rows along X every 400 m, rebu
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-linear-fresh'], 'Fresh Rows replaces the radial patterns');
   panel.addActionableElement('row-pattern', 0);
   assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.elementId), ['pattern-linear'], 'and Linear Rows replaces Fresh Rows');
-  panel.addActionableElement('layout-mode', 0);
-  assert.deepStrictEqual(panel.getActiveActionableElements().map(e => e.decoratorId), ['layout-mode'], 'a Layout Mode element replaces a row element');
   // The elements' labels come from the viewer's patterns
   const viewer = { getStationPatterns: () => p };
   assert.deepStrictEqual(panel.getStationPatternDetail('pattern-ring', viewer), { present: true, text: describeStationPatterns(p).ring, defaultsFrom: 'A600' });

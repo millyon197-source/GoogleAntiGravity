@@ -55,22 +55,12 @@ The layout analytical tools directly feed the **Decorator Pipeline** in the UI:
             │
             ▼
 ┌───────────────────────────────┐
-│ 3. Decorator: Spacing & Offset│ ──> Snapping deltas (ΔX=800m, ΔY=200/400m, ΔZ=800/1600m, margins)
+│ 3. Decorator: Alignment Anchor│ ──> Coordinate anchoring, symmetry, and bounding-box collision margins
 └───────────────────────────────┘
             │
             ▼
 ┌───────────────────────────────┐
-│ 4. Decorator: Layout Mode     │ ──> Spatial arrangement (Planar horizontal rows, grid, clusters)
-└───────────────────────────────┘
-            │
-            ▼
-┌───────────────────────────────┐
-│ 5. Decorator: Alignment Anchor│ ──> Coordinate anchoring, symmetry, and bounding-box collision margins
-└───────────────────────────────┘
-            │
-            ▼
-┌───────────────────────────────┐
-│ 6. Decorator: Module Scope    │ ──> Target module filters (Production only, Docks only, etc.)
+│ 4. Decorator: Radial / Row    │ ──> Station layout from the blueprint's patterns (spokes, helix, rows)
 └───────────────────────────────┘
 ```
 
@@ -83,8 +73,8 @@ The layout analytical tools directly feed the **Decorator Pipeline** in the UI:
 - **Alignment Anchor Mutual Exclusivity**: Alignment Anchor strictly permits only one selection at a time; all elements (Origin, Ground Floor, Bounding Center, X-Reflection, Compact Core) are mutually exclusive.
 - **Drag and Release Re-ordering**: Dragging and releasing any layer position reorders the Layers instantly, dynamically updating layer numbers, heading order, and category evaluation sequence.
 - **Hand Appearance & Placement**: Actionable cards and layer items feature a tactile hand cursor (`cursor: grab` / `cursor: grabbing`). Dragging a layer reveals glowing placement insertion lines (`.drag-placement-top` / `.drag-placement-bottom`).
-- **Proactive Conflict Resolution**: Evaluates duplicate category assignments, intra-category mutual exclusivity, and cross-decorator conflicts (e.g. *Blueprint* mode vs procedural *Layout Mode*), automatically replacing conflicting members.
-- **Blueprint Mode Reload & Skipped Decorators in Yellow**: When *Order of Layout* is set to *Blueprint*, the active blueprint name is reloaded into `#plan-name`, `#sample-dropdown-current-label`, and the actionable card badge (`.blueprint-reloaded-name`). All other actionable decorators in the pipeline (Layers, Spacing & Offset, Alignment Anchor, Module Scope, etc.) are bypassed in execution. In the Actionable Panel, skipped items are rendered in yellow colors (`.is-skipped-by-blueprint` with yellow border, yellow glow, and a `.badge-skipped-yellow` stating `Skipped by Blueprint`). Switching away from Blueprint restores normal cyan styling and reactivates decorator execution.
+- **Proactive Conflict Resolution**: Evaluates duplicate category assignments, intra-category mutual exclusivity, and cross-decorator conflicts (e.g. *Blueprint* mode vs a *Radial Pattern* or *Row Pattern* layout), automatically replacing conflicting members.
+- **Blueprint Mode Reload & Skipped Decorators in Yellow**: When *Order of Layout* is set to *Blueprint*, the active blueprint name is reloaded into `#plan-name`, `#sample-dropdown-current-label`, and the actionable card badge (`.blueprint-reloaded-name`). All other actionable decorators in the pipeline (Layers, Alignment Anchor, Radial Pattern, Row Pattern) are bypassed in execution. In the Actionable Panel, skipped items are rendered in yellow colors (`.is-skipped-by-blueprint` with yellow border, yellow glow, and a `.badge-skipped-yellow` stating `Skipped by Blueprint`). Switching away from Blueprint restores normal cyan styling and reactivates decorator execution.
 - **Pier Harbors & One Dock Pier Alignment Parity**: All Pier Harbors across all factions automatically align outward facing space boundaries with magnetic snap points in sync. For One Dock Piers (`harbor_02`), base dock direction extends along local $-X$ (`(-1, 0, 0)`). Snapped pier chains (such as the back-to-back One Dock Piers in "Tiny Shipyard") maintain continuous snap interface alignment with parent piers (`connectionsnap002`), guaranteeing zero disconnect and proper dual-outward docking orientation.
 - **Carried Headings**: When added to the actionable panel, each element card carries its bold parent heading, glowing dot, element badge, evaluation order tag (`Eval #1`), drag handle (`⠿`), and up/down progression controls.
 - **Dynamic Progression**: Reordering element cards in the pipeline changes the top-to-bottom layout synthesis order.

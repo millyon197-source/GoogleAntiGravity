@@ -319,19 +319,19 @@ const H = panel.PIER_CLAMP_TUNNEL_HALF;
   console.log('  ✓ crowded plot: a module with no straight way out goes to the nearest free place');
 }
 
-// 2c. After a general Layout placement (rows, not the docks layouts) the viewer keeps the zones clear too
+// 2c. After a general Layout placement (not the docks layouts) the viewer keeps the zones clear too
 {
   const PLOT_BIG = { enabled: true, x: { plus: 10, minus: 10 }, z: { plus: 10, minus: 10 }, y: { plus: 5, minus: 5 } };
   const list = [makePier(1, [0, 0, 0], 0)];
   for (let k = 0; k < 12; k++) list.push(makeModule(2 + k, 'hab_arg_l_01_macro', [600, 400, 600], [k * 700, 0, 0]));
   const v = makeViewer(list);
   v.currentPlotConfig = PLOT_BIG;
-  v.applyLayoutBehavior('planar', 'Planar Row');
+  v.applyLayoutBehavior('clusters', 'Category Clusters');
   v.modulesGroup.updateMatrixWorld(true);
   const pb = panel.getPlotBoundingBox(PLOT_BIG);
   assert.ok(panel.getPierLaneWorldDirection(byIndex(v, 1)), 'pier lanes level');
-  assertClear(v, 'planar row layout');
-  assert.strictEqual(v.checkPlotBoundViolations(), false, 'planar row layout: inside the plot');
+  assertClear(v, 'category clusters');
+  assert.strictEqual(v.checkPlotBoundViolations(), false, 'category clusters: inside the plot');
   console.log('  ✓ general Layout placement keeps the pier zones clear');
 }
 

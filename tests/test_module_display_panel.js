@@ -69,26 +69,26 @@ if (!examLayersOrder.behaviorValue.includes('Layers Order')) {
   throw new Error(`Expected behavior to include "Layers Order", got "${examLayersOrder.behaviorValue}"`);
 }
 
-// Test single-select behavior with spacing-offset
-const spacingValId = 'spacing-offset';
-const examSpacing = examineFiveCheckboxes(spacingValId, 1); // Pad (+25m)
-console.log(`Spacing examined behavior: "${examSpacing.behaviorValue}", isNonDefault: ${examSpacing.isNonDefault}`);
-if (examSpacing.behaviorValue !== 'Pad (+25m)') {
-  throw new Error(`Expected "Pad (+25m)", got "${examSpacing.behaviorValue}"`);
+// Test single-select behavior with alignment-anchor
+const anchorValId = 'alignment-anchor';
+const examAnchor = examineFiveCheckboxes(anchorValId, 2); // Bounding Center
+console.log(`Anchor examined behavior: "${examAnchor.behaviorValue}", isNonDefault: ${examAnchor.isNonDefault}`);
+if (examAnchor.behaviorValue !== 'Bounding Center') {
+  throw new Error(`Expected "Bounding Center", got "${examAnchor.behaviorValue}"`);
 }
 
 // 3. Test renaming a checkbox ("named by an edit later")
 console.log('\n--- Testing Renaming Checkbox by an Edit Later ---');
-const renameSuccess = renameCheckbox(spacingValId, 1, 'Custom Pad (+30m)');
+const renameSuccess = renameCheckbox(anchorValId, 2, 'Custom Anchor');
 if (!renameSuccess) {
   throw new Error('Failed to rename checkbox');
 }
 
 // Re-examine: it should use the newly edited name as the behavior!
-const examRenamed = examineFiveCheckboxes(spacingValId);
+const examRenamed = examineFiveCheckboxes(anchorValId);
 console.log(`After rename, examined behavior is: "${examRenamed.behaviorValue}"`);
-if (examRenamed.behaviorValue !== 'Custom Pad (+30m)') {
-  throw new Error(`Expected "Custom Pad (+30m)", got "${examRenamed.behaviorValue}"`);
+if (examRenamed.behaviorValue !== 'Custom Anchor') {
+  throw new Error(`Expected "Custom Anchor", got "${examRenamed.behaviorValue}"`);
 }
 
 // 4. Test applying the examined value as a behavior to a mock viewer with FIT trigger
@@ -107,7 +107,7 @@ const mockViewer = {
 };
 
 applyModuleDisplayBehavior(examRenamed.valueId, examRenamed.behaviorValue, examRenamed.behaviorKey, mockViewer, true);
-if (!appliedBehavior || appliedBehavior.behaviorValue !== 'Custom Pad (+30m)') {
+if (!appliedBehavior || appliedBehavior.behaviorValue !== 'Custom Anchor') {
   throw new Error('Viewer did not receive examined behavior value');
 }
 if (!fitTriggered) {
@@ -117,7 +117,7 @@ console.log('Verified: FIT triggered for center on station after selecting check
 
 // 5. Test reverting back to default (Checkbox 0)
 console.log('\nSelecting Checkbox 0 (Default)...');
-const examDefault = examineFiveCheckboxes(spacingValId, 0);
+const examDefault = examineFiveCheckboxes(anchorValId, 0);
 console.log(`Examined behavior: "${examDefault.behaviorValue}", isNonDefault: ${examDefault.isNonDefault}`);
 if (examDefault.isNonDefault) {
   throw new Error('Expected default state');
@@ -177,8 +177,7 @@ import('../src/module-display-panel.js').then(mod => {
     sortModulesByLayerCategoryOrder,
     swapLayerCheckboxCategory,
     clampModulePositionToPlot,
-    getCurrentPlotConfig,
-    calculateLayoutPlacement
+    getCurrentPlotConfig
   } = mod;
 
   // Test 7a: Layer placement order default
@@ -230,22 +229,6 @@ import('../src/module-display-panel.js').then(mod => {
   if (modPos.y < -2850) {
     throw new Error(`Module exceeded plot boundary! Expected y >= -2850, got ${modPos.y}`);
   }
-
-  // Test 7e: calculateLayoutPlacement places modules honoring layer order and plot bounds
-  const placedResults = calculateLayoutPlacement(testModules, 'planar-row', plotCfg);
-  console.log(`calculateLayoutPlacement produced ${placedResults.length} placed modules`);
-  placedResults.forEach(res => {
-    // Check that each module is strictly inside plot bounds
-    const halfX = (res.initialSize?.x || 100) / 2;
-    const halfY = (res.initialSize?.y || 100) / 2;
-    const halfZ = (res.initialSize?.z || 100) / 2;
-    if (res.position.x + halfX > 5001 || res.position.x - halfX < -5001) {
-      throw new Error(`Module ${res.macro} protrudes beyond X bounds: ${res.position.x}`);
-    }
-    if (res.position.y + halfY > 3001 || res.position.y - halfY < -3001) {
-      throw new Error(`Module ${res.macro} protrudes beyond Y bounds: ${res.position.y}`);
-    }
-  });
 
   // Test 8: Alignment Anchor Single Selection (Mutually Exclusive) & Layered Placement
   console.log('\n--- Testing Alignment Anchor Single Selection (Mutually Exclusive) & Layered Placement ---');
@@ -410,32 +393,18 @@ import('../src/module-display-panel.js').then(mod => {
   }
   console.log(`Verified ${layeredResults.length} layered modules: ZERO BB overlaps!`);
 
-  // 9d: Pairwise overlap validation on calculateLayoutPlacement results
-  console.log('Validating calculateLayoutPlacement results for zero BB overlaps...');
-  for (let i = 0; i < placedResults.length; i++) {
-    for (let j = i + 1; j < placedResults.length; j++) {
-      const a = placedResults[i];
-      const b = placedResults[j];
-      if (doBoxesOverlap(a.position, a.initialSize, b.position, b.initialSize, 0)) {
-        throw new Error(`Layout placement has overlapping BB between module ${i} and ${j}!`);
-      }
-    }
-  }
-  console.log(`Verified ${placedResults.length} layout modules: ZERO BB overlaps!`);
-
   // Test 10: In Order of Layout, if Blueprint is checked, set all other checkboxes per pill to DEF and perform no placement logic
   console.log('\n--- Testing Blueprint Checked: Reset all pills to DEF and perform no placement logic ---');
   const { isBlueprintModeActive, setAllPillsToDefault } = mod;
 
-  // 10a: First, switch to non-default layout mode (Category Clusters) and customize other pills
-  examineFiveCheckboxes('layout-mode', 0, true); // Category Clusters
-  examineFiveCheckboxes('spacing-offset', 2, true); // Pad (+50m)
+  // 10a: First, switch Blueprint off and customize the pills
+  examineFiveCheckboxes('order-of-layout', 1, true); // Layers Order
+  examineFiveCheckboxes('row-pattern', 0, true); // Linear Rows
   examineFiveCheckboxes('alignment-anchor', 1, true); // Ground Floor
-  examineFiveCheckboxes('module-scope', 1, true); // Production
 
-  console.log('isBlueprintModeActive after selecting Clusters:', isBlueprintModeActive());
+  console.log('isBlueprintModeActive after selecting Layers Order:', isBlueprintModeActive());
   if (isBlueprintModeActive()) {
-    throw new Error('Expected isBlueprintModeActive() to be false when Category Clusters is checked');
+    throw new Error('Expected isBlueprintModeActive() to be false when Layers Order is checked');
   }
 
   // 10b: Check Blueprint in order-of-layout
@@ -462,7 +431,7 @@ import('../src/module-display-panel.js').then(mod => {
   const currentDisplayValues = mod.DEFAULT_DISPLAY_VALUES;
   currentDisplayValues.forEach(row => {
     if (row.id === 'order-of-layout') return;
-    if (row.id === 'layout-mode' || row.id === 'station-pattern' || row.id === 'row-pattern') {
+    if (row.id === 'station-pattern' || row.id === 'row-pattern') {
       row.checkboxes.forEach((cb, idx) => {
         if (cb.checked) {
           throw new Error(`Row "${row.name}" checkbox ${idx} ("${cb.name}") should be unchecked in Blueprint mode`);

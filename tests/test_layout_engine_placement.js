@@ -1,7 +1,7 @@
 /**
  * Verifies the placement algorithms in @x4/domain StationLayoutEngine directly
- * (no UI panel, no catalog): category ordering, alignment-anchor parsing, layered
- * placement (rows along X, rows along Z, then new layers in Y) and the simple layout modes.
+ * (no UI panel, no catalog): category ordering, alignment-anchor parsing and layered
+ * placement (rows along X, rows along Z, then new layers in Y).
  */
 import assert from 'node:assert';
 import { StationLayoutEngine, PlotBounds } from '@x4/domain';
@@ -91,29 +91,6 @@ function assertInsideAndSeparated(placed, bounds) {
   console.log('  ✓ layered placement: category order, centre anchor recentring, applyToObjects');
 }
 
-// 4. Simple layout modes
-{
-  const mods = [{ macro: 'a', index: 0 }, { macro: 'b', index: 1 }, { macro: 'c', index: 2 }];
-  const base = { plotBounds: smallPlot, categoryOrder: ['docks'], getCategory: () => 'docks', getInitialSize: () => box(100, 50, 100), gap: 20 };
-  const row = StationLayoutEngine.calculateLayoutPlacement(mods, { ...base, mode: 'planar', dimension: 'x' });
-  assert.deepStrictEqual(row.map(m => m.position.x), [-120, 0, 120], 'planar X row centred with gap');
-  assert.ok(row.every(m => m.position.y === 0 && m.position.z === 0), 'planar row sits on the plot centre in Y/Z');
-  const zRow = StationLayoutEngine.calculateLayoutPlacement(mods, { ...base, mode: 'planar', dimension: 'z' });
-  assert.deepStrictEqual(zRow.map(m => m.position.z), [-120, 0, 120], 'planar Z row centred with gap');
-  const stack = StationLayoutEngine.calculateLayoutPlacement(mods, { ...base, mode: 'height' });
-  assert.deepStrictEqual(stack.map(m => m.position.y), [-70, 0, 70], 'height stack centred in Y');
-  // Mixed sizes: the outer edges are symmetric about the plot centre
-  const sizes = [box(300, 50, 100), box(100, 50, 100), box(60, 50, 100)];
-  const mixed = StationLayoutEngine.calculateLayoutPlacement(mods, { ...base, getInitialSize: (macro) => sizes['abc'.indexOf(macro)], mode: 'planar' });
-  const left = mixed[0].position.x - 150, right = mixed[2].position.x + 30;
-  assert.ok(Math.abs(left + right) < 1e-9, `mixed-size row centred (edges ${left}, ${right})`);
-  const grid = StationLayoutEngine.calculateLayoutPlacement([...mods, { macro: 'd', index: 3 }], { ...base, mode: 'grid', dimension: 'x-z' });
-  assert.deepStrictEqual(grid.map(m => [m.position.x, m.position.z]), [[-60, -60], [60, -60], [-60, 60], [60, 60]], '2x2 grid on X/Z');
-  const moved = [{ macro: 'a', index: 0, position: { x: 7, y: 8, z: 9 } }];
-  assert.deepStrictEqual(StationLayoutEngine.calculateLayoutPlacement(moved, { ...base, useBlueprintOrder: true })[0].position, { x: 7, y: 8, z: 9 }, 'blueprint order keeps positions');
-  console.log('  ✓ layout modes: planar row, height stack, grid, blueprint order');
-}
-
 // Piers first: placeFirst items lead, in their own order, ahead of every category
 {
   const items = [
@@ -134,12 +111,6 @@ function assertInsideAndSeparated(placed, bounds) {
   const mods = items.map(m => ({ ...m, size: box(100, 100, 100) }));
   const placed = StationLayoutEngine.calculateLayeredPlacement(mods, { ...opts({ categoryOrder: order, placeFirst: isPier }), plotBounds: smallPlot });
   assert.deepStrictEqual(placed.slice(0, 3).map(p => p.module.id), ['pier2', 'pier1', 'odd'], 'layered placement places piers first');
-  const laid = StationLayoutEngine.calculateLayoutPlacement(items.map((m, index) => ({ ...m, index })), {
-    plotBounds: smallPlot, categoryOrder: order, getCategory: m => m.cat, placeFirst: isPier,
-    getInitialSize: () => box(100, 100, 100), mode: 'planar', dimension: 'x', gap: 10
-  });
-  const xs = Object.fromEntries(laid.map(p => [p.macro, p.position.x]));
-  assert.ok(xs.pier_arg_harbor_03_macro < xs.hab_arg_l_01_macro && xs.pier_arg_harbor_01_macro < xs.hab_arg_l_01_macro, 'planar layout places piers first along the row');
   console.log('  ✓ piers are placed before any other module');
 }
 

@@ -42,7 +42,7 @@ console.log('✓ Verified: Rotate checkbox removed from main viewer screen.');
 // 2. Verify Decorator Palette under Layout no longer contains Order of Layout
 assert.strictEqual(DEFAULT_DISPLAY_VALUES.some(v => v.id === 'order-of-layout'), false,
   'Order of Layout should be removed from Decorator Palette (DEFAULT_DISPLAY_VALUES)');
-assert.strictEqual(DEFAULT_DISPLAY_VALUES.length, 7, 'Decorator Palette should have 7 items (with Radial Pattern and Row Pattern)');
+assert.deepStrictEqual(DEFAULT_DISPLAY_VALUES.map(v => v.name), ['Layers', 'Alignment Anchor', 'Radial Pattern', 'Row Pattern'], 'the Decorator Palette\'s decorators');
 console.log('✓ Verified: Order of Layout removed from Decorator Palette.');
 
 // 3. Verify Default state of Blueprint is active (true)
@@ -65,24 +65,24 @@ const mockViewer = {
   renderScene() {}
 };
 
-// With Blueprint active, applying spacing-offset should be skipped
-applyModuleDisplayBehavior('spacing-offset', 'Pad (+50m)', 'pad-50', mockViewer);
-assert.strictEqual(viewerPlacementCalled, false, 'applyModuleDisplayBehavior must skip spacing-offset when Blueprint is active');
+// With Blueprint active, applying alignment-anchor should be skipped
+applyModuleDisplayBehavior('alignment-anchor', 'Ground Floor', 'align-ground', mockViewer);
+assert.strictEqual(viewerPlacementCalled, false, 'applyModuleDisplayBehavior must skip alignment-anchor when Blueprint is active');
 console.log('✓ Verified: Procedural placement is skipped while Blueprint is active.');
 
 // 5. Uncheck Blueprint mode: procedural placement executes
 setBlueprintModeActive(false, mockViewer);
 assert.strictEqual(isBlueprintModeActive(), false, 'isBlueprintModeActive() should be false when set to false');
-applyModuleDisplayBehavior('spacing-offset', 'Pad (+50m)', 'pad-50', mockViewer);
+applyModuleDisplayBehavior('alignment-anchor', 'Ground Floor', 'align-ground', mockViewer);
 assert.strictEqual(viewerPlacementCalled, true, 'applyModuleDisplayBehavior must execute when Blueprint is disabled');
 console.log('✓ Verified: Disabling Blueprint enables procedural layout placement.');
 
-// 6. Selecting a procedural Layout Mode unchecks Blueprint
+// 6. Selecting another Order of Layout unchecks Blueprint
 setBlueprintModeActive(true, mockViewer);
 assert.strictEqual(isBlueprintModeActive(), true);
-examineFiveCheckboxes('layout-mode', 0, true); // Category Clusters
-assert.strictEqual(isBlueprintModeActive(), false, 'Selecting a procedural Layout Mode should uncheck Blueprint');
-console.log('✓ Verified: Selecting a procedural Layout Mode unchecks Blueprint.');
+examineFiveCheckboxes('order-of-layout', 1, true); // Layers Order
+assert.strictEqual(isBlueprintModeActive(), false, 'Selecting another Order of Layout should uncheck Blueprint');
+console.log('✓ Verified: Selecting another Order of Layout unchecks Blueprint.');
 
 // 7. Re-checking Blueprint restores Blueprint mode
 setBlueprintModeActive(true, mockViewer);

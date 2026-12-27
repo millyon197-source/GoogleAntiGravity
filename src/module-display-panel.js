@@ -1,7 +1,6 @@
 import {
   lookupModuleBounds,
   getInitialModuleSize,
-  getInitialModuleDimensions,
   getInitialModuleBounds,
   getModuleCategory,
   getFriendlyName
@@ -62,17 +61,6 @@ export const DEFAULT_ORDER_OF_LAYOUT = {
  */
 export const DEFAULT_DISPLAY_VALUES = [
   {
-    id: 'layout-mode',
-    name: 'Layout Mode',
-    checkboxes: [
-      { id: 'layout-clusters', name: 'Category Clusters', isDefault: false, checked: false, behaviorKey: 'clusters' },
-      { id: 'layout-planar', name: 'Planar Row', isDefault: false, checked: false, behaviorKey: 'planar' },
-      { id: 'layout-grid', name: 'Grid Matrix', isDefault: false, checked: false, behaviorKey: 'grid' },
-      { id: 'layout-height', name: 'Height Cascade', isDefault: false, checked: false, behaviorKey: 'height' },
-      { id: 'layout-compact', name: 'Compact Block', isDefault: false, checked: false, behaviorKey: 'compact' }
-    ]
-  },
-  {
     id: 'layers',
     name: 'Layers',
     checkboxes: [
@@ -85,17 +73,6 @@ export const DEFAULT_DISPLAY_VALUES = [
     ]
   },
   {
-    id: 'spacing-offset',
-    name: 'Spacing & Offset',
-    checkboxes: [
-      { id: 'spacing-0', name: 'Exact (0m)', isDefault: true, checked: true, behaviorKey: 'spacing-0' },
-      { id: 'spacing-25', name: 'Pad (+25m)', isDefault: false, checked: false, behaviorKey: 'spacing-25' },
-      { id: 'spacing-50', name: 'Pad (+50m)', isDefault: false, checked: false, behaviorKey: 'spacing-50' },
-      { id: 'spacing-100', name: 'Pad (+100m)', isDefault: false, checked: false, behaviorKey: 'spacing-100' },
-      { id: 'spacing-2x', name: 'Scale (2.0x)', isDefault: false, checked: false, behaviorKey: 'spacing-2x' }
-    ]
-  },
-  {
     id: 'alignment-anchor',
     name: 'Alignment Anchor',
     checkboxes: [
@@ -104,17 +81,6 @@ export const DEFAULT_DISPLAY_VALUES = [
       { id: 'align-center', name: 'Bounding Center', isDefault: false, checked: false, behaviorKey: 'align-center' },
       { id: 'align-x-mirror', name: 'X-Reflection', isDefault: false, checked: false, behaviorKey: 'align-x-mirror' },
       { id: 'align-compact', name: 'Compact Core', isDefault: false, checked: false, behaviorKey: 'align-compact' }
-    ]
-  },
-  {
-    id: 'module-scope',
-    name: 'Module Scope',
-    checkboxes: [
-      { id: 'scope-all', name: 'All Modules', isDefault: true, checked: true, behaviorKey: 'scope-all' },
-      { id: 'scope-prod', name: 'Production Only', isDefault: false, checked: false, behaviorKey: 'scope-prod' },
-      { id: 'scope-docks', name: 'Docks & Piers', isDefault: false, checked: false, behaviorKey: 'scope-docks' },
-      { id: 'scope-defense', name: 'Defense Modules', isDefault: false, checked: false, behaviorKey: 'scope-defense' },
-      { id: 'scope-hab-store', name: 'Habitats & Storage', isDefault: false, checked: false, behaviorKey: 'scope-hab-store' }
     ]
   },
   {
@@ -143,6 +109,9 @@ export const DEFAULT_DISPLAY_VALUES = [
     ]
   }
 ];
+
+/** Decorators the palette once had: dropped from saved configurations and saved pipelines. */
+export const REMOVED_DECORATORS = Object.freeze(['layout-mode', 'spacing-offset', 'module-scope']);
 
 /** The decorators whose elements make the station-pattern layout: Radial Pattern and Row Pattern. */
 export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern']);
@@ -206,14 +175,14 @@ export function loadActionableElements() {
       const seenLayerCats = new Set();
       const sanitized = [];
       for (const item of parsed) {
-        if (!item || !item.decoratorId) continue;
+        if (!item || !item.decoratorId || REMOVED_DECORATORS.includes(item.decoratorId)) continue;
         if (item.decoratorId === 'layers') {
           const catLower = (item.category || '').toLowerCase();
           if (!catLower || seenLayerCats.has(catLower) || !LAYER_CATEGORIES.some(c => c.toLowerCase() === catLower)) {
             continue;
           }
           seenLayerCats.add(catLower);
-        } else if (['order-of-layout', 'layout-mode', 'spacing-offset', 'alignment-anchor', 'module-scope'].includes(item.decoratorId)) {
+        } else if (['order-of-layout', 'alignment-anchor'].includes(item.decoratorId)) {
           if (seenSingleDecorators.has(item.decoratorId)) {
             continue;
           }
@@ -292,11 +261,12 @@ export function isDecoratorInPipeline(decoratorId) {
  *
  * Conflict rules:
  * 1. Duplicate: The same element is already present.
- * 2. Mutual Exclusivity: Order of Layout, Layout Mode, Spacing & Offset, and Module Scope
+ * 2. Mutual Exclusivity: Order of Layout and Alignment Anchor
  *    only permit one active element at a time; candidate conflicts with and replaces previous member.
  * 3. Layer Slot Exclusivity: A layer element for the same slot number (e.g. Layer 1) conflicts
  *    with an existing element in that slot.
- * 4. Blueprint Exclusivity: Blueprint layout in Order of Layout conflicts with procedural Layout Modes.
+ * 4. One layout at a time: the radial patterns, Linear Rows and Fresh Rows replace each other.
+ * 5. Blueprint Exclusivity: Blueprint in Order of Layout conflicts with the pattern layouts.
  */
 export function detectElementConflicts(candidate, existingElements = activeActionableElements) {
   const conflicts = [];
@@ -311,7 +281,7 @@ export function detectElementConflicts(candidate, existingElements = activeActio
     }
 
     // 2. Mutual exclusivity within the same decorator:
-    if (['order-of-layout', 'layout-mode', 'spacing-offset', 'alignment-anchor', 'module-scope'].includes(candidate.decoratorId)) {
+    if (['order-of-layout', 'alignment-anchor'].includes(candidate.decoratorId)) {
       if (existing.decoratorId === candidate.decoratorId) {
         conflicts.push(existing);
         reason = `Conflicts with existing ${existing.decoratorName} selection "${existing.elementName}".`;
@@ -328,31 +298,24 @@ export function detectElementConflicts(candidate, existingElements = activeActio
       }
     }
 
-    // 4. One layout at a time: a Radial or Row Pattern element and a Layout Mode element replace each other
-    if ((isPatternDecorator(candidate.decoratorId) && existing.decoratorId === 'layout-mode') ||
-        (candidate.decoratorId === 'layout-mode' && isPatternDecorator(existing.decoratorId))) {
-      conflicts.push(existing);
-      reason = `"${candidate.elementName}" and "${existing.elementName}" are both layouts.`;
-    }
-
-    // 4b. The radial patterns, Linear Rows and Fresh Rows are different layouts: they replace each other
+    // 4. The radial patterns, Linear Rows and Fresh Rows are different layouts: they replace each other
     if (isPatternDecorator(candidate.decoratorId) && isPatternDecorator(existing.decoratorId) &&
         stationPatternLayoutOf(candidate.elementId) !== stationPatternLayoutOf(existing.elementId)) {
       conflicts.push(existing);
       reason = `"${candidate.elementName}" and "${existing.elementName}" are different station layouts.`;
     }
 
-    // 5. Cross-decorator conflict: Blueprint in order-of-layout conflicts with procedural layout-mode
+    // 5. Cross-decorator conflict: Blueprint in order-of-layout conflicts with the pattern layouts
     if (candidate.decoratorId === 'order-of-layout' && (candidate.elementId === 'layout-blueprint' || (candidate.elementName && candidate.elementName.toLowerCase().includes('blueprint')))) {
-      if (existing.decoratorId === 'layout-mode' || isPatternDecorator(existing.decoratorId)) {
+      if (isPatternDecorator(existing.decoratorId)) {
         conflicts.push(existing);
-        reason = `Blueprint layout mode conflicts with procedural Layout Mode "${existing.elementName}".`;
+        reason = `Blueprint order conflicts with the "${existing.elementName}" layout.`;
       }
     }
-    if (candidate.decoratorId === 'layout-mode' || isPatternDecorator(candidate.decoratorId)) {
+    if (isPatternDecorator(candidate.decoratorId)) {
       if (existing.decoratorId === 'order-of-layout' && (existing.elementId === 'layout-blueprint' || (existing.elementName && existing.elementName.toLowerCase().includes('blueprint')))) {
         conflicts.push(existing);
-        reason = `Procedural Layout Mode "${candidate.elementName}" conflicts with Blueprint order.`;
+        reason = `The "${candidate.elementName}" layout conflicts with Blueprint order.`;
       }
     }
   }
@@ -940,13 +903,8 @@ export function loadDisplayPanelConfig() {
       // 2. Remove Order of Layout from Decorator Palette (functionality moved outside "Layout" text as Blueprint checkbox)
       parsed = parsed.filter(v => v.id !== 'order-of-layout' && !(v.name && v.name.toLowerCase().includes('order of layout')));
 
-      // 3. Move Blueprint out of layout-mode (remove from layout-mode since it is in Order of Layout)
-      const layoutModeVal = parsed.find(v => v.id === 'layout-mode');
-      if (layoutModeVal && Array.isArray(layoutModeVal.checkboxes)) {
-        layoutModeVal.checkboxes = layoutModeVal.checkboxes.filter(cb =>
-          cb.id !== 'layout-blueprint' && !(cb.name && cb.name.toLowerCase().includes('blueprint'))
-        );
-      }
+      // 3. Remove the decorators the palette no longer has
+      parsed = parsed.filter(v => !REMOVED_DECORATORS.includes(v.id));
 
       // Ensure Ground Floor in alignment-anchor has clean name and key, and enforce single selection (mutually exclusive)
       const alignVal = parsed.find(v => v.id === 'alignment-anchor');
@@ -982,11 +940,9 @@ export function loadDisplayPanelConfig() {
       // Ensure Layers row exists in parsed configuration
       const hasLayersRow = parsed.some(v => v.id === 'layers' || (v.name && v.name.trim().toLowerCase() === 'layers'));
       if (!hasLayersRow) {
-        const layoutModeIdx = parsed.findIndex(v => v.id === 'layout-mode');
-        const insertIdx = layoutModeIdx !== -1 ? layoutModeIdx + 1 : 1;
         const layersVal = DEFAULT_DISPLAY_VALUES.find(v => v.id === 'layers');
         if (layersVal) {
-          parsed.splice(insertIdx, 0, JSON.parse(JSON.stringify(layersVal)));
+          parsed.unshift(JSON.parse(JSON.stringify(layersVal)));
         }
       }
 
@@ -1098,14 +1054,14 @@ export function saveDisplayPanelConfig() {
 
 /**
  * Set all checkboxes per pill across the Layout panel to DEF (default).
- * In Order of Layout, only Blueprint is checked. In layout-mode, checkboxes are unchecked.
+ * In Order of Layout, only Blueprint is checked. The pattern layouts' checkboxes are unchecked.
  * In all other rows, only the DEF checkbox is checked.
  */
 export function setAllPillsToDefault(displayValuesArray = displayValues) {
   if (!Array.isArray(displayValuesArray)) return;
   displayValuesArray.forEach(row => {
-    // The layouts (Layout Mode, Radial Pattern, Row Pattern) have no default: all unchecked
-    if (row.id === 'layout-mode' || isPatternDecorator(row.id)) {
+    // The layouts (Radial Pattern, Row Pattern) have no default: all unchecked
+    if (isPatternDecorator(row.id)) {
       if (Array.isArray(row.checkboxes)) {
         row.checkboxes.forEach(cb => { cb.checked = false; });
       }
@@ -1220,15 +1176,12 @@ export function setBlueprintModeActive(active, viewer = null) {
     }
   } else {
     if (targetViewer && typeof targetViewer.applyLayoutBehavior === 'function') {
-      // The layout in the pipeline (Station or Row Pattern, else a Layout Mode element) wins; else the last
-      // layout, else Category Clusters
-      const layoutMode = activeActionableElements.find(e => e.decoratorId === 'layout-mode');
+      // The layout in the pipeline (Radial or Row Pattern) wins; else the last layout, else the modules
+      // clustered by category
       if (activeActionableElements.some(e => isPatternDecorator(e.decoratorId))) {
         targetViewer.applyLayoutBehavior('pattern', 'Station Pattern');
-      } else if (layoutMode) {
-        targetViewer.applyLayoutBehavior(layoutMode.behaviorKey || layoutMode.elementId, layoutMode.elementName);
       } else if (targetViewer.lastLayoutArgs && !targetViewer.lastLayoutArgs.key.includes('blueprint')) {
-        targetViewer.applyLayoutBehavior(targetViewer.lastLayoutArgs.key, targetViewer.lastLayoutArgs.name, targetViewer.lastLayoutArgs.activeEntries);
+        targetViewer.applyLayoutBehavior(targetViewer.lastLayoutArgs.key, targetViewer.lastLayoutArgs.name);
       } else {
         targetViewer.applyLayoutBehavior('clusters', 'Category Clusters');
       }
@@ -1316,11 +1269,6 @@ export function examineFiveCheckboxes(valueId, triggeredIndex = null, forceCheck
           if (idx !== triggeredIndex) cb.checked = false;
         });
 
-        // Ensure a layout mode in layout-mode is checked
-        const layoutRow = displayValues.find(v => v.id === 'layout-mode');
-        if (layoutRow && Array.isArray(layoutRow.checkboxes) && !layoutRow.checkboxes.some(c => c.checked)) {
-          layoutRow.checkboxes[0].checked = true;
-        }
         setBlueprintModeActive(false, activeViewerInstance);
       }
 
@@ -1333,22 +1281,6 @@ export function examineFiveCheckboxes(valueId, triggeredIndex = null, forceCheck
           setAllPillsToDefault(displayValues);
           setBlueprintModeActive(true, activeViewerInstance);
           reloadBlueprintName();
-        }
-      }
-    } else if (valueId === 'layout-mode') {
-      if (clickedCb.checked) {
-        // Single selection in layout-mode
-        checkboxes.forEach((cb, idx) => {
-          if (idx !== triggeredIndex) cb.checked = false;
-        });
-        // Uncheck Blueprint checkbox when an explicit layout mode is selected!
-        setBlueprintModeActive(false, activeViewerInstance);
-      } else {
-        const anyChecked = checkboxes.some(cb => cb.checked);
-        if (!anyChecked) {
-          // If all layout modes unchecked, fallback to Blueprint
-          setBlueprintModeActive(true, activeViewerInstance);
-          setAllPillsToDefault(displayValues);
         }
       }
     } else {
@@ -4361,33 +4293,6 @@ export function applyModuleDisplayBehavior(valueId, behaviorValue, behaviorKey, 
 }
 
 /**
- * Calculates module placement for any Layout concern for any of the three dimensions being considered (X, Y, Z).
- * The macro name is used as the key into module-bounds-hashtable to obtain initial bounding box sizes.
- * 
- * @param {Array<object>} modules - Array of modules (with macro / userData.macro, position)
- * @param {object} options
- * @param {string} [options.mode='planar'] - Layout mode ('planar', 'grid', 'height', 'clusters', 'ground', 'center')
- * @param {string} [options.dimension='x'] - Dimension being considered: 'x', 'y', 'z', 'x-z', 'x-y', 'y-z'
- * @param {number} [options.gap=50] - Gap in meters between module bounding boxes
- * @returns {Array<{ index: number, macro: string, position: { x: number, y: number, z: number }, initialSize: { x: number, y: number, z: number } }>}
- */
-export function calculateLayoutPlacement(modules, options = {}) {
-  if (!Array.isArray(modules) || modules.length === 0) return [];
-  return StationLayoutEngine.calculateLayoutPlacement(modules, {
-    plotBounds: getCurrentPlotConfig() || DEFAULT_PLOT_CONFIG,
-    categoryOrder: getLayerPlacementCategoryOrder(),
-    getCategory: moduleCategoryOf,
-    getInitialSize: getInitialModuleDimensions,
-    // Piers are placed before any other module
-    placeFirst: isPierModule,
-    mode: options.mode,
-    dimension: options.dimension,
-    gap: options.gap,
-    useBlueprintOrder: isOrderOfLayoutBlueprint()
-  });
-}
-
-/**
  * Render the Plot pill on the Layout row, centered on the line.
  * Features a collapse arrow to minimize/expand the plot pill.
  * Starts any load with the Plot pill minimized.
@@ -5674,18 +5579,6 @@ export function renderDisplayPanel() {
     btnLayers.textContent = '+ Layers';
     btnLayers.addEventListener('click', () => addActionableElement('layers', 0));
     quickActions.appendChild(btnLayers);
-
-    const btnMode = document.createElement('button');
-    btnMode.className = 'btn-xs-cyber';
-    btnMode.textContent = '+ Layout Mode';
-    btnMode.addEventListener('click', () => addActionableElement('layout-mode', 1));
-    quickActions.appendChild(btnMode);
-
-    const btnSpacing = document.createElement('button');
-    btnSpacing.className = 'btn-xs-cyber';
-    btnSpacing.textContent = '+ Spacing & Offset';
-    btnSpacing.addEventListener('click', () => addActionableElement('spacing-offset', 0));
-    quickActions.appendChild(btnSpacing);
 
     emptyState.appendChild(quickActions);
     dropzoneEl.appendChild(emptyState);

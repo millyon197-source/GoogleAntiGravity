@@ -125,13 +125,13 @@ console.log('  ✓ spread / stacked / lanes keep every module inside the plot');
 
 // 4. Layers re-applying the active layout
 panel.setBlueprintModeActive(false);
-for (const layout of ['clusters', 'planar', 'grid', 'height']) {
+for (const layout of ['clusters']) {
   const v = makeViewer();
   v.highlightModulesByFilter = () => {};
-  v.lastLayoutArgs = { key: layout, name: layout, activeEntries: null };
+  v.lastLayoutArgs = { key: layout, name: layout };
   v.applyLayersBehavior('docks', 'Docks-1');
   assertInside(v, `layers + ${layout} layout`);
 }
-console.log('  ✓ Layers re-applying clusters / planar / grid / height keeps every module inside the plot');
+console.log('  ✓ Layers re-applying the category clusters keeps every module inside the plot');
 
 console.log('\n[SUCCESS] Layers for Docks never leaves a module BB outside the plot');

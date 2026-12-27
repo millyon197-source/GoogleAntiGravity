@@ -1559,7 +1559,7 @@ export class StationViewer {
       if (this.activeAlignmentBehavior) {
         this.applyAlignmentBehavior(this.activeAlignmentBehavior.key, this.activeAlignmentBehavior.name, this.activeAlignmentBehavior.activeEntries);
       } else if (this.lastLayoutArgs) {
-        this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name, this.lastLayoutArgs.activeEntries);
+        this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name);
       }
 
       // Insure no bounding box overlaps another component's BB
@@ -5963,25 +5963,16 @@ export class StationViewer {
 
     switch (valueId) {
       case 'order-of-layout':
-        this.applyOrderOfLayoutBehavior(key, val, activeEntries);
-        break;
-      case 'layout-mode':
-        this.applyLayoutBehavior(key, val, activeEntries);
+        this.applyOrderOfLayoutBehavior(key, val);
         break;
       case 'layers':
         this.applyLayersBehavior(key, val, activeEntries);
-        break;
-      case 'spacing-offset':
-        this.applySpacingBehavior(key, val);
         break;
       case 'alignment-anchor':
         this.applyAlignmentBehavior(key, val, activeEntries);
         break;
       case 'display-shading':
         this.applyShadingBehavior(key, val);
-        break;
-      case 'module-scope':
-        this.applyScopeBehavior(key, val);
         break;
       case 'station-pattern':
       case 'row-pattern':
@@ -5993,20 +5984,20 @@ export class StationViewer {
     }
   }
 
-  applyOrderOfLayoutBehavior(key, name, activeEntries = null) {
+  applyOrderOfLayoutBehavior(key, name) {
     if (key.includes('blueprint') || name.includes('blueprint')) {
-      this.applyLayoutBehavior('blueprint', 'Blueprint', activeEntries);
+      this.applyLayoutBehavior('blueprint', 'Blueprint');
       return;
     }
     if (this.lastLayoutArgs && !this.lastLayoutArgs.key.includes('blueprint')) {
-      this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name, this.lastLayoutArgs.activeEntries);
+      this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name);
     } else {
       this.applyLayoutBehavior('clusters', 'Category Clusters');
     }
   }
 
-  applyLayoutBehavior(key, name, activeEntries = null) {
-    this.placeLayout(key, name, activeEntries);
+  applyLayoutBehavior(key, name) {
+    this.placeLayout(key, name);
     // Any placement (not plain Blueprint, which clears lastLayoutArgs) keeps the pier zones clear
     if (this.lastLayoutArgs) this.settlePierZonesAfterLayout();
   }
@@ -6329,38 +6320,22 @@ export class StationViewer {
     return poses;
   }
 
-  placeLayout(key, name, activeEntries = null) {
+  /**
+   * One layout of the station: 'pattern' (the pipeline's Radial or Row Pattern elements),
+   * 'blueprint' (every module back in its blueprint pose, and no layout kept), or, with neither,
+   * the modules clustered by category around the plot's middle, in the Layers order.
+   */
+  placeLayout(key, name) {
     const modules = this.modulesGroup.children;
     if (modules.length === 0) return;
 
     if (key === 'pattern') {
-      this.lastLayoutArgs = { key, name, activeEntries };
+      this.lastLayoutArgs = { key, name };
       if (this.placeStationPatternLayout()) return;
-      // No pattern element left in the pipeline: back to Category Clusters
-      key = 'clusters'; name = 'Category Clusters'; activeEntries = null;
+      // No pattern element left in the pipeline: the category clusters
     }
 
-    this.lastLayoutArgs = { key, name, activeEntries };
-
-    // Normalize keys from activeEntries array or composite key
-    let keys = [];
-    if (Array.isArray(activeEntries) && activeEntries.length > 0) {
-      keys = activeEntries.map(e => (e.behaviorKey || e.id || e.name || '').toLowerCase());
-    } else {
-      keys = (key || '').toLowerCase().split('+').map(k => k.trim());
-    }
-
-    const hasBlueprint = keys.some(k => k.includes('blueprint') || k.includes('default'));
-    const hasClusters = keys.some(k => k.includes('cluster'));
-    const hasPlanar = keys.some(k => k.includes('planar') || k.includes('row'));
-    const hasGrid = keys.some(k => k.includes('grid') || k.includes('matrix'));
-    const hasHeight = keys.some(k => k.includes('height') || k.includes('cascade'));
-
-    const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
-    const layerOrder = getLayerPlacementCategoryOrder();
-
-    // If only blueprint is checked (or no multi-layout active): perform NO placement logic
-    if (hasBlueprint && !hasClusters && !hasPlanar && !hasGrid && !hasHeight) {
+    if ((key || '').toLowerCase().includes('blueprint')) {
       this.lastLayoutArgs = null;
       this.activeAlignmentBehavior = null;
       modules.forEach(mod => {
@@ -6375,338 +6350,97 @@ export class StationViewer {
           ));
         }
       });
-      // Perform NO placement logic when Blueprint is checked
       return;
     }
 
-    // 1. If Category Clusters is selected (either alone or combined with planar, grid, height, blueprint):
-    if (hasClusters) {
-      const categories = {};
-      modules.forEach(mod => {
-        const cat = getModuleCategory(mod.userData.macro) || 'structure';
-        if (!categories[cat]) categories[cat] = [];
-        categories[cat].push(mod);
-      });
-
-      // Select which category of modules to place first using the order of Layout, Layers!
-      const catKeys = [];
-      layerOrder.forEach(cat => {
-        if (categories[cat] && categories[cat].length > 0) {
-          catKeys.push(cat);
-        }
-      });
-      Object.keys(categories).forEach(cat => {
-        if (!catKeys.includes(cat) && categories[cat].length > 0) {
-          catKeys.push(cat);
-        }
-      });
-      const catCount = catKeys.length;
-
-      // Compute footprint radius for each category cluster using initial bounding box sizes
-      const clusterRadii = {};
-      let maxClusterRadius = 250;
-      catKeys.forEach(cat => {
-        const catMods = categories[cat];
-        let totalFootprint = 0;
-        catMods.forEach(m => {
-          const s = this.getModuleInitialSize(m);
-          totalFootprint += Math.max(s.x, s.z);
-        });
-        const r = Math.max(200, (totalFootprint / Math.PI) * 0.7);
-        clusterRadii[cat] = r;
-        if (r > maxClusterRadius) maxClusterRadius = r;
-      });
-
-      // Scale overall orbit radius so clusters stay strictly inside the current plot bounds
-      const bb = getPlotBoundingBox(plotConfig);
-      const minX = bb.minX;
-      const maxX = bb.maxX;
-      const minZ = bb.minZ;
-      const maxZ = bb.maxZ;
-      const maxHalfSpanX = Math.max(300, (maxX - minX) / 2 - maxClusterRadius);
-      const maxHalfSpanZ = Math.max(300, (maxZ - minZ) / 2 - maxClusterRadius);
-      const maxAllowedOrbit = Math.min(maxHalfSpanX, maxHalfSpanZ);
-      const overallOrbitRadius = Math.min(maxAllowedOrbit, Math.max(300, maxClusterRadius * 2.0));
-
-      const centerX = bb.centerX;
-      const centerY = bb.centerY;
-      const centerZ = bb.centerZ;
-
-      catKeys.forEach((cat, catIdx) => {
-        // Place each cluster in order of Layout, Layers
-        const angle = (catIdx / catCount) * Math.PI * 2;
-        const cx = centerX + Math.cos(angle) * overallOrbitRadius;
-        const cz = centerZ + Math.sin(angle) * overallOrbitRadius;
-        const catMods = categories[cat];
-
-        if (hasPlanar) {
-          // Sub-layout: arrange modules within each category cluster along a planar row
-          let curX = 0;
-          const gap = 40;
-          catMods.forEach((mod, i) => {
-            const s = this.getModuleInitialSize(mod);
-            if (i > 0) curX += s.x / 2;
-            let yPos = 0;
-            if (hasHeight) yPos = i * (s.y * 0.25);
-            mod.position.set(cx + curX, centerY + yPos, cz);
-            curX += s.x / 2 + gap;
-          });
-          const totalSpan = curX - gap;
-          catMods.forEach(mod => { mod.position.x -= totalSpan / 2; });
-        } else if (hasGrid) {
-          // Sub-layout: arrange modules within each category cluster in a 2D grid
-          const n = catMods.length;
-          const cols = Math.ceil(Math.sqrt(n));
-          const rows = Math.ceil(n / cols);
-          const gap = 40;
-          const colWidths = new Array(cols).fill(0);
-          const rowDepths = new Array(rows).fill(0);
-
-          catMods.forEach((mod, idx) => {
-            const s = this.getModuleInitialSize(mod);
-            const c = idx % cols;
-            const r = Math.floor(idx / cols);
-            if (s.x > colWidths[c]) colWidths[c] = s.x;
-            if (s.z > rowDepths[r]) rowDepths[r] = s.z;
-          });
-
-          const colPos1 = new Array(cols).fill(0);
-          const rowPos2 = new Array(rows).fill(0);
-          let curC = 0, curR = 0;
-          for (let c = 0; c < cols; c++) {
-            if (c === 0) colPos1[c] = colWidths[c] / 2;
-            else colPos1[c] = curC + gap + colWidths[c] / 2;
-            curC = colPos1[c] + colWidths[c] / 2;
-          }
-          for (let r = 0; r < rows; r++) {
-            if (r === 0) rowPos2[r] = rowDepths[r] / 2;
-            else rowPos2[r] = curR + gap + rowDepths[r] / 2;
-            curR = rowPos2[r] + rowDepths[r] / 2;
-          }
-
-          catMods.forEach((mod, idx) => {
-            const c = idx % cols;
-            const r = Math.floor(idx / cols);
-            let yPos = 0;
-            if (hasHeight) yPos = (c + r) * 30;
-            mod.position.set(cx + colPos1[c] - curC / 2, centerY + yPos, cz + rowPos2[r] - curR / 2);
-          });
-        } else if (hasHeight) {
-          // Sub-layout: arrange modules vertically in height cascade within each cluster
-          let curY = 0;
-          const gap = 30;
-          catMods.forEach((mod, i) => {
-            const s = this.getModuleInitialSize(mod);
-            if (i > 0) curY += s.y / 2;
-            mod.position.set(cx, centerY + curY, cz);
-            curY += s.y / 2 + gap;
-          });
-          const totalH = curY - gap;
-          catMods.forEach(mod => { mod.position.y -= totalH / 2; });
-        } else if (hasBlueprint) {
-          const center = new THREE.Vector3();
-          catMods.forEach(m => {
-            if (m.userData && m.userData.originalPosition) center.add(m.userData.originalPosition);
-          });
-          center.divideScalar(catMods.length || 1);
-          catMods.forEach(mod => {
-            if (mod.userData && mod.userData.originalPosition) {
-              const rel = new THREE.Vector3().subVectors(mod.userData.originalPosition, center);
-              mod.position.set(cx + rel.x, centerY + rel.y, cz + rel.z);
-            } else {
-              mod.position.set(cx, centerY, cz);
-            }
-          });
-        } else {
-          // Default orbital layout within cluster
-          catMods.forEach((mod, modIdx) => {
-            const s = this.getModuleInitialSize(mod);
-            const modFootprint = Math.max(s.x, s.z);
-            const subAngle = (modIdx / catMods.length) * Math.PI * 2;
-            const subRad = 80 + Math.floor(modIdx / 4) * (modFootprint + 50);
-            const yOffset = (modIdx % 3) * (s.y * 0.3);
-            mod.position.set(cx + Math.cos(subAngle) * subRad, centerY + yOffset, cz + Math.sin(subAngle) * subRad);
-          });
-        }
-
-        // Clamp each module in this category cluster to ensure it is not outside current plot size
-        catMods.forEach(mod => {
-          const s = this.getModuleInitialSize(mod);
-          clampModulePositionToPlot(mod.position, s, plotConfig);
-        });
-      });
-
-      ensureNoBoundingBoxOverlaps(modules, plotConfig, {
-        gap: 15,
-        getModuleSize: (m) => this.getModuleInitialSize(m),
-        applyToObjects: true
-      });
-      return;
-    }
-
-    // 2. If Grid Matrix is selected (with or without Height Cascade):
-    if (hasGrid) {
-      // Sort modules by the order of Layout, Layers
-      const sortedModules = sortModulesByLayerCategoryOrder(modules, layerOrder);
-      const n = sortedModules.length;
-      const initialSizes = sortedModules.map(m => this.getModuleInitialSize(m));
-      const cols = Math.ceil(Math.sqrt(n));
-      const rows = Math.ceil(n / cols);
-      const gap = 50;
-      const bb = getPlotBoundingBox(plotConfig);
-
-      const colWidths = new Array(cols).fill(0);
-      const rowDepths = new Array(rows).fill(0);
-
-      sortedModules.forEach((mod, idx) => {
-        const s = initialSizes[idx];
-        const c = idx % cols;
-        const r = Math.floor(idx / cols);
-        if (s.x > colWidths[c]) colWidths[c] = s.x;
-        if (s.z > rowDepths[r]) rowDepths[r] = s.z;
-      });
-
-      const colPos1 = new Array(cols).fill(0);
-      const rowPos2 = new Array(rows).fill(0);
-
-      let cur1 = 0;
-      for (let c = 0; c < cols; c++) {
-        if (c === 0) {
-          colPos1[c] = colWidths[c] / 2;
-          cur1 = colWidths[c];
-        } else {
-          colPos1[c] = cur1 + gap + colWidths[c] / 2;
-          cur1 += gap + colWidths[c];
-        }
-      }
-      const totalSpan1 = cur1;
-
-      let cur2 = 0;
-      for (let r = 0; r < rows; r++) {
-        if (r === 0) {
-          rowPos2[r] = rowDepths[r] / 2;
-          cur2 = rowDepths[r];
-        } else {
-          rowPos2[r] = cur2 + gap + rowDepths[r] / 2;
-          cur2 += gap + rowDepths[r];
-        }
-      }
-      const totalSpan2 = cur2;
-
-      sortedModules.forEach((mod, idx) => {
-        const c = idx % cols;
-        const r = Math.floor(idx / cols);
-        const p1 = bb.centerX + (colPos1[c] - totalSpan1 / 2);
-        const p2 = bb.centerZ + (rowPos2[r] - totalSpan2 / 2);
-        let yPos = bb.centerY;
-        if (hasHeight) {
-          yPos = bb.centerY + (c + r) * 45;
-        }
-        mod.position.set(p1, yPos, p2);
-        clampModulePositionToPlot(mod.position, initialSizes[idx], plotConfig);
-      });
-
-      ensureNoBoundingBoxOverlaps(modules, plotConfig, {
-        gap: 15,
-        getModuleSize: (m) => this.getModuleInitialSize(m),
-        applyToObjects: true
-      });
-      return;
-    }
-
-    // 3. If Planar Row is selected (with or without Height Cascade):
-    if (hasPlanar) {
-      // Sort modules by the order of Layout, Layers
-      const sortedModules = sortModulesByLayerCategoryOrder(modules, layerOrder);
-      const initialSizes = sortedModules.map(m => this.getModuleInitialSize(m));
-      const gap = 50;
-      const bb = getPlotBoundingBox(plotConfig);
-
-      let currentOffset = 0;
-      sortedModules.forEach((mod, i) => {
-        const s = initialSizes[i];
-        if (i > 0) currentOffset += s.x / 2;
-        let yPos = 0;
-        if (hasHeight) {
-          yPos = i * (s.y * 0.3);
-        }
-        mod.position.set(currentOffset, bb.centerY + yPos, bb.centerZ);
-        currentOffset += s.x / 2 + gap;
-      });
-
-      const totalSpan = currentOffset - gap;
-      sortedModules.forEach((mod, i) => {
-        mod.position.x = bb.centerX + (mod.position.x - totalSpan / 2);
-        clampModulePositionToPlot(mod.position, initialSizes[i], plotConfig);
-      });
-
-      ensureNoBoundingBoxOverlaps(modules, plotConfig, {
-        gap: 15,
-        getModuleSize: (m) => this.getModuleInitialSize(m),
-        applyToObjects: true
-      });
-      return;
-    }
-
-    // 4. If Height Cascade alone is selected:
-    if (hasHeight) {
-      // Sort modules by the order of Layout, Layers
-      const sortedModules = sortModulesByLayerCategoryOrder(modules, layerOrder);
-      const initialSizes = sortedModules.map(m => this.getModuleInitialSize(m));
-      const gap = 40;
-      const bb = getPlotBoundingBox(plotConfig);
-
-      let currentY = 0;
-      sortedModules.forEach((mod, i) => {
-        const h = initialSizes[i].y;
-        if (i > 0) currentY += h / 2;
-        mod.position.set(bb.centerX, currentY, bb.centerZ);
-        currentY += h / 2 + gap;
-      });
-
-      const totalH = currentY - gap;
-      sortedModules.forEach((mod, i) => {
-        mod.position.y = bb.centerY + (mod.position.y - totalH / 2);
-        clampModulePositionToPlot(mod.position, initialSizes[i], plotConfig);
-      });
-
-      ensureNoBoundingBoxOverlaps(modules, plotConfig, {
-        gap: 15,
-        getModuleSize: (m) => this.getModuleInitialSize(m),
-        applyToObjects: true
-      });
-      return;
-    }
+    this.lastLayoutArgs = { key: 'clusters', name: 'Category Clusters' };
+    this.placeCategoryClusters();
   }
 
-  applySpacingBehavior(key, name) {
-    if (isBlueprintModeActive()) return;
+  /** The modules clustered by category on a ring around the plot's middle, in the Layers order. */
+  placeCategoryClusters() {
     const modules = this.modulesGroup.children;
-    if (modules.length === 0) return;
-
-    // Calculate station center of mass
-    const center = new THREE.Vector3();
-    modules.forEach(m => center.add(m.position));
-    center.divideScalar(modules.length);
-
-    let factor = 1.0;
-    let pad = 0;
-
-    if (key.includes('25') || name.includes('25')) pad = 25;
-    else if (key.includes('50') || name.includes('50')) pad = 50;
-    else if (key.includes('100') || name.includes('100')) pad = 100;
-    else if (key.includes('2x') || name.includes('2.0') || name.includes('scale')) factor = 2.0;
-
+    const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
+    const layerOrder = getLayerPlacementCategoryOrder();
+    const categories = {};
     modules.forEach(mod => {
-      const orig = mod.userData.originalPosition || mod.position;
-      const offset = new THREE.Vector3().subVectors(orig, center);
-      const dist = offset.length();
-      if (dist > 0.001) {
-        offset.normalize();
-        const initialSize = this.getModuleInitialSize(mod);
-        const dimensionPadding = pad * (1 + (initialSize.length() / 500) * 0.15);
-        mod.position.copy(center).addScaledVector(offset, dist * factor + dimensionPadding);
+      const cat = getModuleCategory(mod.userData.macro) || 'structure';
+      if (!categories[cat]) categories[cat] = [];
+      categories[cat].push(mod);
+    });
+
+    // Select which category of modules to place first using the order of Layout, Layers!
+    const catKeys = [];
+    layerOrder.forEach(cat => {
+      if (categories[cat] && categories[cat].length > 0) {
+        catKeys.push(cat);
       }
+    });
+    Object.keys(categories).forEach(cat => {
+      if (!catKeys.includes(cat) && categories[cat].length > 0) {
+        catKeys.push(cat);
+      }
+    });
+    const catCount = catKeys.length;
+
+    // Compute footprint radius for each category cluster using initial bounding box sizes
+    const clusterRadii = {};
+    let maxClusterRadius = 250;
+    catKeys.forEach(cat => {
+      const catMods = categories[cat];
+      let totalFootprint = 0;
+      catMods.forEach(m => {
+        const s = this.getModuleInitialSize(m);
+        totalFootprint += Math.max(s.x, s.z);
+      });
+      const r = Math.max(200, (totalFootprint / Math.PI) * 0.7);
+      clusterRadii[cat] = r;
+      if (r > maxClusterRadius) maxClusterRadius = r;
+    });
+
+    // Scale overall orbit radius so clusters stay strictly inside the current plot bounds
+    const bb = getPlotBoundingBox(plotConfig);
+    const minX = bb.minX;
+    const maxX = bb.maxX;
+    const minZ = bb.minZ;
+    const maxZ = bb.maxZ;
+    const maxHalfSpanX = Math.max(300, (maxX - minX) / 2 - maxClusterRadius);
+    const maxHalfSpanZ = Math.max(300, (maxZ - minZ) / 2 - maxClusterRadius);
+    const maxAllowedOrbit = Math.min(maxHalfSpanX, maxHalfSpanZ);
+    const overallOrbitRadius = Math.min(maxAllowedOrbit, Math.max(300, maxClusterRadius * 2.0));
+
+    const centerX = bb.centerX;
+    const centerY = bb.centerY;
+    const centerZ = bb.centerZ;
+
+    catKeys.forEach((cat, catIdx) => {
+      // Place each cluster in order of Layout, Layers
+      const angle = (catIdx / catCount) * Math.PI * 2;
+      const cx = centerX + Math.cos(angle) * overallOrbitRadius;
+      const cz = centerZ + Math.sin(angle) * overallOrbitRadius;
+      const catMods = categories[cat];
+
+      // Default orbital layout within cluster
+      catMods.forEach((mod, modIdx) => {
+        const s = this.getModuleInitialSize(mod);
+        const modFootprint = Math.max(s.x, s.z);
+        const subAngle = (modIdx / catMods.length) * Math.PI * 2;
+        const subRad = 80 + Math.floor(modIdx / 4) * (modFootprint + 50);
+        const yOffset = (modIdx % 3) * (s.y * 0.3);
+        mod.position.set(cx + Math.cos(subAngle) * subRad, centerY + yOffset, cz + Math.sin(subAngle) * subRad);
+      });
+
+      // Clamp each module in this category cluster to ensure it is not outside current plot size
+      catMods.forEach(mod => {
+        const s = this.getModuleInitialSize(mod);
+        clampModulePositionToPlot(mod.position, s, plotConfig);
+      });
+    });
+
+    ensureNoBoundingBoxOverlaps(modules, plotConfig, {
+      gap: 15,
+      getModuleSize: (m) => this.getModuleInitialSize(m),
+      applyToObjects: true
     });
   }
 
@@ -6750,26 +6484,6 @@ export class StationViewer {
     }
   }
 
-  applyScopeBehavior(key, name) {
-    const modules = this.modulesGroup.children;
-    modules.forEach(mod => {
-      const macro = mod.userData.macro || '';
-      const cat = getModuleCategory(macro);
-
-      if (key.includes('all') || name.includes('all')) {
-        mod.visible = true;
-      } else if (key.includes('prod') || name.includes('production')) {
-        mod.visible = cat === 'production';
-      } else if (key.includes('dock') || name.includes('pier')) {
-        mod.visible = cat === 'dock' || cat === 'pier';
-      } else if (key.includes('defense') || name.includes('defence')) {
-        mod.visible = cat === 'defence';
-      } else if (key.includes('hab') || key.includes('store') || name.includes('habitat') || name.includes('storage')) {
-        mod.visible = cat === 'habitation' || cat === 'storage';
-      }
-    });
-  }
-
   applyLayersBehavior(key, name) {
     console.log(`[StationViewer] Layers behavior: "${name}" (${key})`);
     const modules = this.modulesGroup.children;
@@ -6791,7 +6505,7 @@ export class StationViewer {
     // When Layers order or behavior changes, re-apply active layout to place modules in updated Layers category order
     if (this.lastLayoutArgs) {
       // Re-placed (applyLayoutBehavior also keeps every BB inside the plot and the pier zones clear)
-      this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name, this.lastLayoutArgs.activeEntries);
+      this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name);
     } else if (isDocks1Present() && (!isBlueprintModeActive() || isDocksVerticalAppliedToCurrentPlan())) {
       const perimeterSelections = getDocksPerimeterSelections();
       if (perimeterSelections.size > 0) {
@@ -6994,7 +6708,7 @@ export class StationViewer {
       this.applyAlignmentBehavior(this.activeAlignmentBehavior.key, this.activeAlignmentBehavior.name, this.activeAlignmentBehavior.activeEntries);
     } else if (this.lastLayoutArgs) {
       // Re-apply active layout to keep modules constrained inside updated plot box
-      this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name, this.lastLayoutArgs.activeEntries);
+      this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name);
     } else if (this.modulesGroup && this.modulesGroup.children.length > 0) {
       // Clamp all placed modules honoring their component size so none protrude outside plot boundaries
       this.modulesGroup.children.forEach(mod => {
