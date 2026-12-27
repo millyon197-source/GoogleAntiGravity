@@ -89,6 +89,7 @@ import {
   orientPierLanesOutward,
   getActiveActionableElements
 } from './module-display-panel.js';
+import { PlotBounds } from '../packages/domain/src/value-objects/plot-bounds.js';
 import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
 
 /** A plain copy of a box ({min, max}), to slide without touching the original. */
@@ -4675,8 +4676,9 @@ export class StationViewer {
   /**
    * Shrink (or grow) the plot BB on all three axes as tightly as possible around
    * all visible modules without any module violating the resulting plot BB.
-   * Plot extents are whole kilometres anchored at the origin, so each side is
-   * rounded up to the next km that still contains the modules.
+   * Plot extents are kilometres from the origin, each side rounded up to the next whole
+   * km that still contains the modules, or, where that would pass the 20 km limit, the 20 km
+   * divided at a fraction of a km (PlotBounds.fitAxis).
    */
   fitPlotBBToModules() {
     if (!this.modulesGroup || this.modulesGroup.children.length === 0) return;
@@ -4691,26 +4693,18 @@ export class StationViewer {
     });
     if (box.isEmpty()) return;
 
-    const EPS = 0.5; // matches violation tolerance (meters)
-    const toKm = (meters) => Math.max(0, Math.ceil((meters - EPS) / 1000));
-
-    const fitAxis = (plus, minus) => {
-      plus = Math.min(20, plus);
-      minus = Math.min(20, minus);
-      if (plus + minus > 20) {
-        console.warn('[Viewer] Modules exceed the 20 km plot limit on an axis; plot BB clamped.');
-        minus = Math.max(0, 20 - plus);
-      }
-      if (plus + minus < 1) plus = 1;
+    const fitAxis = (plusM, minusM) => {
+      const { plus, minus, fits } = PlotBounds.fitAxis(plusM, minusM);
+      if (!fits) console.warn('[Viewer] Modules exceed the 20 km plot limit on an axis; plot BB clamped.');
       return { plus, minus };
     };
 
     // Three.js Z is inverted relative to plan Z: minZ = -plusZ*1000, maxZ = minusZ*1000
     const newCfg = {
       enabled: true,
-      x: fitAxis(toKm(box.max.x), toKm(-box.min.x)),
-      y: fitAxis(toKm(box.max.y), toKm(-box.min.y)),
-      z: fitAxis(toKm(-box.min.z), toKm(box.max.z))
+      x: fitAxis(box.max.x, -box.min.x),
+      y: fitAxis(box.max.y, -box.min.y),
+      z: fitAxis(-box.min.z, box.max.z)
     };
 
     const isDifferent = (

@@ -80,6 +80,29 @@ export class PlotBounds {
   }
 
   /**
+   * The smallest plot axis that contains what reaches `plusM` metres one way and `minusM` the other:
+   * each side the next whole km. When those add up to more than 20 km though the contents do not,
+   * the 20 km are divided at a fraction of a km (a tenth where that is enough) so both ends are
+   * inside. Contents longer than 20 km cannot fit: the minus side is cut (`fits` false).
+   * @param {number} plusM
+   * @param {number} minusM
+   * @param {number} [tolerance=0.5] metres that may stick out
+   * @returns {{ plus: number, minus: number, fits: boolean }}
+   */
+  static fitAxis(plusM, minusM, tolerance = 0.5) {
+    const p = Math.max(0, (plusM - tolerance) / 1000), m = Math.max(0, (minusM - tolerance) / 1000);
+    let plus = Math.ceil(p), minus = Math.ceil(m);
+    if (plus + minus <= 20) return { plus: plus + minus < 1 ? 1 : plus, minus, fits: true };
+    for (const d of [10, 100, 1000, 10000]) {
+      plus = Math.ceil(p * d) / d;
+      minus = Math.round((20 - plus) * d) / d;
+      if (minus >= m) return { plus, minus, fits: true };
+    }
+    plus = Math.min(20, Math.ceil(p));
+    return { plus, minus: 20 - plus, fits: false };
+  }
+
+  /**
    * Convert plot bounds to a 3D AABB BoundingBox3D.
    * @returns {BoundingBox3D}
    */
