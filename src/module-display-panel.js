@@ -462,13 +462,21 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
   // Sync checkbox state so internal examination reflects the selection
   examineFiveCheckboxes(decoratorId, elementIndex, true);
 
+  // Picking a layout (a Radial or Row Pattern element) switches Blueprint off, which lays it out
+  const leavesBlueprint = isPatternDecorator(decoratorId) && isBlueprintModeActive();
+  if (leavesBlueprint) {
+    setBlueprintModeActive(false, activeViewerInstance);
+  }
+
   // When Order of Layout is Blueprint, reload the blueprint name and skip procedural decorators
   if (isOrderOfLayoutBlueprint()) {
     reloadBlueprintName();
   }
 
   // Apply behavior to viewer
-  if (activeViewerInstance) {
+  if (leavesBlueprint) {
+    triggerFitForCenterOnStation(activeViewerInstance);
+  } else if (activeViewerInstance) {
     applyModuleDisplayBehavior(decoratorId, cb.name, candidate.behaviorKey, activeViewerInstance, true);
   }
 

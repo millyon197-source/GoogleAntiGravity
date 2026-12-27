@@ -8,6 +8,8 @@ import {
   loadDisplayPanelConfig,
   isBlueprintModeActive,
   setBlueprintModeActive,
+  addActionableElement,
+  clearActionableElements,
   examineFiveCheckboxes,
   applyModuleDisplayBehavior
 } from '../src/module-display-panel.js';
@@ -83,6 +85,28 @@ assert.strictEqual(isBlueprintModeActive(), true);
 examineFiveCheckboxes('order-of-layout', 1, true); // Layers Order
 assert.strictEqual(isBlueprintModeActive(), false, 'Selecting another Order of Layout should uncheck Blueprint');
 console.log('✓ Verified: Selecting another Order of Layout unchecks Blueprint.');
+
+// 6b. Picking a Radial or Row Pattern element unchecks Blueprint and lays the pattern out, once
+for (const [id, index] of [['station-pattern', 0], ['row-pattern', 0], ['row-pattern', 1]]) {
+  clearActionableElements();
+  setBlueprintModeActive(true, mockViewer);
+  const laid = [];
+  const plain = mockViewer.applyLayoutBehavior;
+  mockViewer.applyLayoutBehavior = (key) => laid.push(key);
+  viewerPlacementCalled = false;
+  addActionableElement(id, index);
+  mockViewer.applyLayoutBehavior = plain;
+  assert.strictEqual(isBlueprintModeActive(), false, `picking ${id} ${index} unchecks Blueprint`);
+  assert.deepStrictEqual([laid, viewerPlacementCalled], [['pattern'], false], 'laid out once');
+}
+// ... the other decorators leave it checked
+clearActionableElements();
+setBlueprintModeActive(true, mockViewer);
+addActionableElement('alignment-anchor', 1);
+addActionableElement('layers', 0);
+assert.strictEqual(isBlueprintModeActive(), true, 'Alignment Anchor and Layers leave Blueprint checked');
+clearActionableElements();
+console.log('✓ Verified: Picking a Radial or Row Pattern unchecks Blueprint.');
 
 // 7. Re-checking Blueprint restores Blueprint mode
 setBlueprintModeActive(true, mockViewer);
