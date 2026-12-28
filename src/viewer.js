@@ -510,6 +510,7 @@ export class StationViewer {
       }
     };
     setupCenterDiamond(this.transformControls);
+    this.pointGizmoZForward(this.transformControls);
 
     this.scene.add(getTransformControlsHelper(this.transformControls));
 
@@ -1132,7 +1133,8 @@ export class StationViewer {
       if (child.material) Object.assign(child.material, { depthTest: false, depthWrite: false, transparent: true });
     });
     for (const [dir, text, color] of [
-      [[0, 0, 1], '+Z (FORWARD)', '#00F5FF'],
+      // (the blueprint's +Z is the scene's -Z)
+      [[0, 0, -1], '+Z (FORWARD)', '#00F5FF'],
       [[1, 0, 0], '+X (RIGHT)', '#FF9F1C'],
       [[0, 1, 0], '+Y (UP)', '#00FF88']
     ]) {
@@ -5528,9 +5530,16 @@ export class StationViewer {
     return !!(this.isShiftDown && !this.isRightShiftDown);
   }
 
+  /** Turns the translation gizmo's Z arrow so that its shaft, like X's and Y's, is on the + side: the blueprint's +Z, the scene's -Z. */
+  pointGizmoZForward(tc) {
+    for (const child of tc?._gizmo?.gizmo?.translate?.children || []) {
+      if (child.name === 'Z') child.geometry.rotateY(Math.PI);
+    }
+  }
+
   /**
    * Determine which of the six directional axes (+X, -X, +Y, -Y, +Z, -Z)
-   * was clicked/selected on the translation gizmo.
+   * was clicked/selected on the translation gizmo. Z is the blueprint's: +Z is the scene's -Z.
    */
   getGizmoSelectedDirection(event = null) {
     if (!this.transformControls || !this.transformControls.object) return null;
@@ -5538,9 +5547,9 @@ export class StationViewer {
     if (axis !== 'X' && axis !== 'Y' && axis !== 'Z') return null;
 
     if (event && this.renderer && this.renderer.domElement) {
-      const pickerMeshes = this.transformControls._gizmo?.picker?.['translate']?.[axis] || [];
-      const gizmoMeshes = this.transformControls._gizmo?.gizmo?.['translate']?.[axis] || [];
-      const targets = [...pickerMeshes, ...gizmoMeshes];
+      const handles = this.transformControls._gizmo;
+      const targets = [handles?.picker?.translate, handles?.gizmo?.translate]
+        .flatMap(group => group?.children || []).filter(child => child.name === axis);
 
       if (targets.length > 0) {
         const rect = this.renderer.domElement.getBoundingClientRect();
@@ -5548,24 +5557,12 @@ export class StationViewer {
         const mY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
         const ray = new THREE.Raycaster();
         ray.setFromCamera({ x: mX, y: mY }, this.camera);
-        const hits = ray.intersectObjects(targets, true);
+        const hits = ray.intersectObjects(targets, false);
         if (hits.length > 0) {
-          const hitObj = hits[0].object;
-          if (hitObj === pickerMeshes[0] || hitObj === gizmoMeshes[0]) {
-            return `+${axis}`;
-          }
-          if (hitObj === pickerMeshes[1] || hitObj === gizmoMeshes[1]) {
-            return `-${axis}`;
-          }
-          const gizmoPos = new THREE.Vector3();
-          this.transformControls.object.getWorldPosition(gizmoPos);
-          if (axis === 'X') {
-            return hits[0].point.x >= gizmoPos.x ? '+X' : '-X';
-          } else if (axis === 'Y') {
-            return hits[0].point.y >= gizmoPos.y ? '+Y' : '-Y';
-          } else if (axis === 'Z') {
-            return hits[0].point.z >= gizmoPos.z ? '+Z' : '-Z';
-          }
+          // (where the gizmo is drawn, which may be away from the module's origin: gizmoWorldOffset)
+          const gizmoPos = this.transformControls.object.getWorldPosition(new THREE.Vector3());
+          if (this.gizmoWorldOffset) gizmoPos.add(this.gizmoWorldOffset);
+          return this.getDragDirectionFromDelta(axis, hits[0].point.sub(gizmoPos)) || `+${axis}`;
         }
       }
     }
@@ -5574,7 +5571,8 @@ export class StationViewer {
   }
 
   /**
-   * Determine movement direction (+axis or -axis) from a translation delta vector.
+   * Determine movement direction (+axis or -axis) from a translation delta vector (scene). Z is the
+   * blueprint's: +Z is the scene's -Z.
    */
   getDragDirectionFromDelta(axis, delta) {
     if (!delta) return null;
@@ -5584,14 +5582,14 @@ export class StationViewer {
     } else if (axis === 'Y') {
       if (Math.abs(delta.y) > EPS) return delta.y > 0 ? '+Y' : '-Y';
     } else if (axis === 'Z') {
-      if (Math.abs(delta.z) > EPS) return delta.z > 0 ? '+Z' : '-Z';
+      if (Math.abs(delta.z) > EPS) return delta.z < 0 ? '+Z' : '-Z';
     }
     return null;
   }
 
   /**
    * Move selected module(s) as close as possible to the plot BB without violating
-   * in the specified direction (+X, -X, +Y, -Y, +Z, -Z).
+   * in the specified direction (+X, -X, +Y, -Y, +Z, -Z), Z being the blueprint's.
    */
   moveModulesFlushToPlotBBAxis(direction, commitUndo = false) {
     if (!direction) return null;
@@ -5637,9 +5635,9 @@ export class StationViewer {
     } else if (direction === '-Y') {
       totalOffset.y = Math.round(plotBb.minY - baseBox.min.y);
     } else if (direction === '+Z') {
-      totalOffset.z = Math.round(plotBb.maxZ - baseBox.max.z);
-    } else if (direction === '-Z') {
       totalOffset.z = Math.round(plotBb.minZ - baseBox.min.z);
+    } else if (direction === '-Z') {
+      totalOffset.z = Math.round(plotBb.maxZ - baseBox.max.z);
     }
 
     // Apply offset relative to each module's start position
