@@ -1,3 +1,4 @@
+import { makeFloatingPanel, keepPopupInWindow } from './app/floating-panel.js';
 import {
   lookupModuleBounds,
   getInitialModuleSize,
@@ -11,6 +12,7 @@ import PIER_LANE_DIRECTIONS from './pier-lane-directions.json' with { type: 'jso
 import PIER_CLAMPS from './pier-clamps.json' with { type: 'json' };
 
 const STORAGE_KEY = 'x4_module_display_panel_config';
+export const PANEL_POSITION_STORAGE_KEY = 'x4_layout_panel_position';
 const PLOT_STORAGE_KEY = 'x4_layout_plot_config';
 const BLUEPRINT_PLOT_STORAGE_KEY = 'x4_blueprint_plot_configs';
 export const DECORATOR_PIPELINE_STORAGE_KEY = 'x4_layout_active_decorator_pipeline';
@@ -4624,6 +4626,7 @@ export function renderPlotPillHeader() {
   dropdown.appendChild(inputsContainer);
   wrapper.appendChild(dropdown);
   slot.appendChild(wrapper);
+  if (typeof window !== 'undefined' && typeof dropdown.getBoundingClientRect === 'function') keepPopupInWindow(dropdown);
 
   function updateSummaryBadges() {
     const totX = plotConfig.x.plus + plotConfig.x.minus;
@@ -5657,6 +5660,24 @@ export function initModuleDisplayPanel(viewer) {
   // Always start any load with the Plot pill minimized
   isPlotMinimized = true;
 
+  // The panel floats over the whole window: moved by its header, resized by its edges and corners.
+  // It starts at the top middle of the 3D viewport
+  const panelHeader = document.getElementById('display-panel-header');
+  let floating = null;
+  if (panelCard && panelHeader && typeof panelCard.getBoundingClientRect === 'function') {
+    floating = makeFloatingPanel({
+      panel: panelCard,
+      header: panelHeader,
+      storageKey: PANEL_POSITION_STORAGE_KEY,
+      home: () => {
+        const width = 660;
+        const r = document.getElementById('viewport-panel')?.getBoundingClientRect() || { left: 0, top: 0, width: window.innerWidth };
+        return { left: r.left + (r.width - width) / 2, top: r.top + 64, width };
+      },
+      onPlaced: () => keepPopupInWindow(document.getElementById('plot-pill-dropdown'))
+    });
+  }
+
   if (btnToggle && panelCard) {
     btnToggle.addEventListener('click', (e) => {
       if (e.target && (e.target.closest('#toggle-blueprint') || e.target.closest('.layout-blueprint-toggle'))) {
@@ -5669,6 +5690,7 @@ export function initModuleDisplayPanel(viewer) {
         btnToggle.classList.add('active');
         isPlotMinimized = true; // Start any load with the Plot pill minimized
         renderDisplayPanel();
+        floating?.place();
       } else {
         minimizeLayoutPanel();
       }
