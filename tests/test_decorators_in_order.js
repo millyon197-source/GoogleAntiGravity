@@ -62,7 +62,16 @@ panel.moveActionableElement(layersCardId, -1); assert.ok(panel.layersSteerPatter
 list(['station-pattern', 0], ['layers', 0], ['station-pattern', 1]); assert.ok(panel.layersSteerPattern(), 'the Radial Pattern is laid out at its last card');
 list(['layers', 0]); assert.ok(!panel.layersSteerPattern());
 list(['spinal-tap', 0]); assert.ok(!panel.layersSteerPattern());
-console.log('  ✓ a pattern follows the Layers card above it only');
+// A new Layers card goes in above the pattern (its first card); one already there stays where it is
+list(['alignment-anchor', A.ground], ['station-pattern', 0], ['station-pattern', 1], ['layers', L.docks]);
+assert.deepStrictEqual(cards(), ['alignment-anchor', 'layers(docks)', 'station-pattern', 'station-pattern'], 'above the pattern');
+list(['spinal-tap', 0], ['layers', L.docks]);
+panel.moveActionableElement(panel.getActiveActionableElements()[0].id, 1);
+assert.deepStrictEqual(cards(), ['spinal-tap', 'layers(docks)']);
+add('layers', L.docks); assert.deepStrictEqual(cards(), ['spinal-tap', 'layers(docks)'], 'the same layer again: the card stays');
+add('layers', L.storage); assert.deepStrictEqual(cards(), ['spinal-tap', 'layers(docks,storage)'], 'another layer joins it there');
+list(['alignment-anchor', A.ground], ['layers', L.docks]); assert.deepStrictEqual(cards(), ['alignment-anchor', 'layers(docks)'], 'no pattern: at the end');
+console.log('  ✓ a pattern follows the Layers card above it only, where a new one goes');
 
 // --- 3. Every change to the list processes it ---
 {

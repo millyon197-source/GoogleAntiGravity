@@ -434,7 +434,9 @@ export function syncLayersToDisplayValues() {
 /**
  * Add only the selected drop-down element into the Actionable Panel,
  * deciding and resolving any conflicts with existing members.
- * For Layers additions, the order of addition establishes the order of evaluation.
+ * For Layers additions, the order of addition establishes the order of evaluation. A new Layers card
+ * goes above the pattern layout, if there is one, so that the pattern follows it; a layer added to a
+ * card already there leaves the card where it is.
  */
 export function addActionableElement(decoratorId, elementIndex = 0, targetPosition = -1) {
   let decoratorObj = displayValues.find(v => v.id === decoratorId);
@@ -469,6 +471,8 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
     ...layerInfo
   };
 
+  const layersAt = activeActionableElements.findIndex(e => e.decoratorId === 'layers');
+
   // Decide if there is any conflict with other members in the actionable list
   const conflictCheck = detectElementConflicts(candidate, activeActionableElements);
   if (conflictCheck.hasConflict) {
@@ -481,6 +485,11 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
         console.log(`[DisplayPanel] Resolved conflict by replacing "${conf.elementName}" with "${candidate.elementName}".`);
       }
     });
+  }
+
+  if (decoratorId === 'layers' && targetPosition < 0 && !activeActionableElements.some(e => e.decoratorId === 'layers')) {
+    // (layersAt: the card's one layer was just replaced by this one)
+    targetPosition = layersAt !== -1 ? layersAt : activeActionableElements.findIndex(e => isPatternDecorator(e.decoratorId));
   }
 
   // Add only this element to the Actionable Panel in the order clicked
