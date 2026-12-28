@@ -5458,7 +5458,8 @@ export function renderDisplayPanel() {
             tag.className = `station-pattern-detail ${detail.present ? 'is-present' : 'is-absent'}`;
             tag.textContent = detail.present ? 'in blueprint' : 'not seen';
             itemEl.appendChild(tag);
-            itemEl.title = `${cb.name}: ${detail.text}${detail.present ? '' : `, ${detail.defaultsFrom}'s values`}\n${itemEl.title}`;
+            // (the tag says "not seen"; the hover help says it in full)
+            itemEl.title = `${cb.name}: ${detail.text.replace(/^not seen/, 'not in the blueprint')}\n${itemEl.title}`;
           }
         }
 
