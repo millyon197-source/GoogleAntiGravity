@@ -11,3 +11,4 @@ export { StationModule } from './entities/station-module.js';
 export { StationPlan } from './entities/station-plan.js';
 export { StationLayoutEngine } from './services/station-layout-engine.js';
 export { DEFAULT_STATION_PATTERN, detectStationPatterns, describeStationPatterns, placeStationPattern } from './services/station-pattern.js';
+export { placeSpine } from './services/spine-layout.js';

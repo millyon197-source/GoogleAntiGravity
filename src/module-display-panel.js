@@ -109,14 +109,27 @@ export const DEFAULT_DISPLAY_VALUES = [
       // (the rows laid out anew, with the blueprint's own row values, even when it has them)
       { id: 'pattern-linear-fresh', name: 'Fresh Rows', isDefault: false, checked: false, behaviorKey: 'pattern-linear-fresh' }
     ]
+  },
+  {
+    // A central spine with the modules branching off it on ribs (spine-layout.js). Each element is a
+    // layout of its own; it takes nothing from the blueprint's patterns
+    id: 'spinal-tap',
+    name: 'Spinal Tap',
+    checkboxes: [
+      { id: 'spine-upright', name: 'Upright Spine', isDefault: false, checked: false, behaviorKey: 'spine-upright' },
+      { id: 'spine-lying', name: 'Lying Spine', isDefault: false, checked: false, behaviorKey: 'spine-lying' }
+    ]
   }
 ];
+
+/** Whether a saved row or pipeline element is a Spinal Tap the user made with "+ Value", before it was built in. */
+const isCustomSpinalTap = (id, name) => String(id || '').startsWith('val-custom-') && String(name || '').trim().toLowerCase() === 'spinal tap';
 
 /** Decorators the palette once had: dropped from saved configurations and saved pipelines. */
 export const REMOVED_DECORATORS = Object.freeze(['layout-mode', 'spacing-offset', 'module-scope']);
 
-/** The decorators whose elements make the station-pattern layout: Radial Pattern and Row Pattern. */
-export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern']);
+/** The decorators whose elements are station layouts: Radial Pattern, Row Pattern and Spinal Tap. */
+export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern', 'spinal-tap']);
 export const isPatternDecorator = (decoratorId) => PATTERN_DECORATORS.includes(decoratorId);
 
 /** Which detected pattern (describeStationPatterns' key) a Radial or Row Pattern element stands for. */
@@ -131,11 +144,12 @@ export function stationPatternKeyOf(elementIdOrKey) {
 }
 
 /**
- * Which layout a Radial or Row Pattern element belongs to: 'radial' (the four that combine), 'linear'
- * (Linear Rows) or 'fresh' (Fresh Rows). Elements of different layouts replace each other.
+ * Which layout a pattern decorator's element belongs to: 'radial' (the four that combine), 'linear'
+ * (Linear Rows), 'fresh' (Fresh Rows), 'spine-upright' or 'spine-lying' (Spinal Tap). Elements of different layouts replace each other.
  */
 export function stationPatternLayoutOf(elementIdOrKey) {
   const k = String(elementIdOrKey || '').toLowerCase();
+  if (k.includes('spine')) return k.includes('lying') ? 'spine-lying' : 'spine-upright';
   if (k.includes('fresh')) return 'fresh';
   if (k.includes('linear')) return 'linear';
   return 'radial';
@@ -178,6 +192,13 @@ export function loadActionableElements() {
       const sanitized = [];
       for (const item of parsed) {
         if (!item || !item.decoratorId || REMOVED_DECORATORS.includes(item.decoratorId)) continue;
+        if (isCustomSpinalTap(item.decoratorId, item.decoratorName)) {
+          // (the built-in one's Upright Spine, unless a layout is there already)
+          if (parsed.some(e => isPatternDecorator(e?.decoratorId)) || sanitized.some(e => isPatternDecorator(e.decoratorId))) continue;
+          const def = DEFAULT_DISPLAY_VALUES.find(v => v.id === 'spinal-tap'), cb = def.checkboxes[0];
+          sanitized.push({ id: `${def.id}:${cb.id}`, decoratorId: def.id, decoratorName: def.name, elementId: cb.id, elementName: cb.name, behaviorKey: cb.behaviorKey, elementIndex: 0 });
+          continue;
+        }
         if (item.decoratorId === 'layers') {
           const catLower = (item.category || '').toLowerCase();
           if (!catLower || seenLayerCats.has(catLower) || !LAYER_CATEGORIES.some(c => c.toLowerCase() === catLower)) {
@@ -300,7 +321,7 @@ export function detectElementConflicts(candidate, existingElements = activeActio
       }
     }
 
-    // 4. The radial patterns, Linear Rows and Fresh Rows are different layouts: they replace each other
+    // 4. The radial patterns, Linear Rows, Fresh Rows and the two spines are different layouts: they replace each other
     if (isPatternDecorator(candidate.decoratorId) && isPatternDecorator(existing.decoratorId) &&
         stationPatternLayoutOf(candidate.elementId) !== stationPatternLayoutOf(existing.elementId)) {
       conflicts.push(existing);
@@ -464,7 +485,7 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
   // Sync checkbox state so internal examination reflects the selection
   examineFiveCheckboxes(decoratorId, elementIndex, true);
 
-  // Picking a layout (a Radial or Row Pattern element) switches Blueprint off, which lays it out
+  // Picking a layout (a Radial Pattern, Row Pattern or Spinal Tap element) switches Blueprint off, which lays it out
   const leavesBlueprint = isPatternDecorator(decoratorId) && isBlueprintModeActive();
   if (leavesBlueprint) {
     setBlueprintModeActive(false, activeViewerInstance);
@@ -915,6 +936,8 @@ export function loadDisplayPanelConfig() {
 
       // 3. Remove the decorators the palette no longer has
       parsed = parsed.filter(v => !REMOVED_DECORATORS.includes(v.id));
+      // (and a Spinal Tap made by hand: it is built in now)
+      parsed = parsed.filter(v => !isCustomSpinalTap(v.id, v.name));
 
       // Ensure Ground Floor in alignment-anchor has clean name and key, and enforce single selection (mutually exclusive)
       const alignVal = parsed.find(v => v.id === 'alignment-anchor');

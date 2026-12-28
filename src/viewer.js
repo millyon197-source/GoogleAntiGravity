@@ -88,7 +88,8 @@ import {
   getPierClampTunnelShapes,
   orientPierLanesOutward,
   getActiveActionableElements,
-  renderDisplayPanel
+  renderDisplayPanel,
+  isPatternDecorator
 } from './module-display-panel.js';
 import { PlotBounds } from '../packages/domain/src/value-objects/plot-bounds.js';
 import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
@@ -5946,6 +5947,7 @@ export class StationViewer {
         break;
       case 'station-pattern':
       case 'row-pattern':
+      case 'spinal-tap':
         this.applyLayoutBehavior('pattern', 'Station Pattern');
         break;
       default:
@@ -6094,16 +6096,18 @@ export class StationViewer {
    * @returns {{ spokes: boolean, helix: boolean, symmetry: boolean, ring: boolean, any: boolean }}
    */
   getStationPatternFeatures() {
-    const keys = (getActiveActionableElements() || []).filter(e => e.decoratorId === 'station-pattern' || e.decoratorId === 'row-pattern').map(e => (e.behaviorKey || e.elementId || '').toLowerCase());
+    const keys = (getActiveActionableElements() || []).filter(e => isPatternDecorator(e.decoratorId)).map(e => (e.behaviorKey || e.elementId || '').toLowerCase());
     const f = {
       spokes: keys.some(k => k.includes('spoke')),
       helix: keys.some(k => k.includes('helix') || k.includes('twist')),
       symmetry: keys.some(k => k.includes('symmetr')),
       ring: keys.some(k => k.includes('ring')),
       linear: keys.some(k => k.includes('linear') && !k.includes('fresh')),
-      linearFresh: keys.some(k => k.includes('fresh'))
+      linearFresh: keys.some(k => k.includes('fresh')),
+      spineUpright: keys.some(k => k.includes('spine-upright')),
+      spineLying: keys.some(k => k.includes('spine-lying'))
     };
-    f.any = f.spokes || f.helix || f.symmetry || f.ring || f.linear || f.linearFresh;
+    f.any = f.spokes || f.helix || f.symmetry || f.ring || f.linear || f.linearFresh || f.spineUpright || f.spineLying;
     return f;
   }
 
@@ -6120,6 +6124,20 @@ export class StationViewer {
     const value = detectStationPatterns(mods.map(m => this.stationPatternItem(m)));
     this._stationPatterns = { plan: this.currentPlan, count: mods.length, value };
     return value;
+  }
+
+  /** A module's box, unturned, in plan axes: its size, and its middle from the module's origin. */
+  moduleBoxUnturned(m) {
+    const was = m.rotation.clone();
+    m.rotation.copy(computeModuleGroupRotation(0, 0, 0));
+    m.updateMatrixWorld(true);
+    const b = this.getModuleWorldBoundingBox(m), at = m.getWorldPosition(new THREE.Vector3());
+    m.rotation.copy(was);
+    m.updateMatrixWorld(true);
+    return {
+      size: { x: b.max.x - b.min.x, y: b.max.y - b.min.y, z: b.max.z - b.min.z },
+      centre: { x: (b.min.x + b.max.x) / 2 - at.x, y: (b.min.y + b.max.y) / 2 - at.y, z: -((b.min.z + b.max.z) / 2 - at.z) }
+    };
   }
 
   /** A module as station-pattern.js takes it: blueprint pose in plan coordinates. */
@@ -6153,6 +6171,8 @@ export class StationViewer {
     const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
     const bb = getPlotBoundingBox(plotConfig);
     const items = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
+    // (the spines set the modules' real boxes side by side; many models have theirs off their origin)
+    if (features.spineUpright || features.spineLying) for (const it of items) Object.assign(it, this.moduleBoxUnturned(it.key));
     const halfSpan = Math.min(bb.maxX - bb.minX, bb.maxZ - bb.minZ) / 2;
     const poses = this.layStationPattern(items, patterns, features, bb, Math.max(2000, halfSpan - 500));
     // What a big plan still pushes past the plot (the pattern needs more room than the plot has)
@@ -6208,13 +6228,15 @@ export class StationViewer {
     for (let dx = -6000; dx <= 6000; dx += 500) for (let dz = -6000; dz <= 6000; dz += 500) for (let dy = -6000; dy <= 6000; dy += 500) offsets.push(new THREE.Vector3(dx, dy, dz));
     offsets.sort((a, b) => a.length() - b.length());
     let moved = 0;
-    for (const pier of piers) {
+    // (one with no clear spot is tried once more after the others have moved)
+    const queue = [...piers], retried = new Set();
+    for (const pier of queue) {
       const group = [pier, mountOf.get(pier)].filter(Boolean);
       const others = mods.filter(m => !group.includes(m)).map(m => [m, this.getModuleWorldBoundingBox(m)]);
       const clear = () => {
         const gb = group.map(m => [m, this.getModuleWorldBoundingBox(m)]);
         if (gb.some(([m, b]) => this.isModuleOutsidePlot(m, pb, b))) return false;
-        if (gb.some(([, b]) => others.some(([o, ob]) => !lets(o, pier) && hits(b, ob)))) return false;
+        if (gb.some(([, b]) => others.some(([o, ob]) => !isPierMount(o, pier, this) && hits(b, ob)))) return false;
         tunnels.set(pier, getPierClampTunnelShapes(pier, pb, this) || []);
         if (blocks(pier, others)) return false;
         return !allPiers.some(p => p !== pier && blocks(p, gb.filter(([m]) => !lets(m, p))));
@@ -6224,7 +6246,11 @@ export class StationViewer {
       const moveBy = (d) => group.forEach((m, i) => { m.position.copy(start[i]).add(d); m.updateMatrixWorld(true); });
       const spot = offsets.find(d => { moveBy(d); return clear(); });
       if (spot) moved++;
-      else { moveBy(new THREE.Vector3()); tunnels.set(pier, getPierClampTunnelShapes(pier, pb, this) || []); }
+      else {
+        moveBy(new THREE.Vector3());
+        tunnels.set(pier, getPierClampTunnelShapes(pier, pb, this) || []);
+        if (!retried.has(pier)) { retried.add(pier); queue.push(pier); }
+      }
     }
     return moved;
   }
@@ -6279,7 +6305,7 @@ export class StationViewer {
         const need = [];
         if (Math.abs(u.x) > 1e-6) need.push(((u.x > 0 ? o.max.x - b.min.x : b.max.x - o.min.x) + gap) / Math.abs(u.x));
         if (Math.abs(u.z) > 1e-6) need.push(((u.z > 0 ? o.max.z - b.min.z : b.max.z - o.min.z) + gap) / Math.abs(u.z));
-        if (Math.abs(u.y) > 1e-6) need.push((o.max.y - b.min.y + gap) / Math.abs(u.y));
+        if (Math.abs(u.y) > 1e-6) need.push(((u.y > 0 ? o.max.y - b.min.y : b.max.y - o.min.y) + gap) / Math.abs(u.y));
         const t = Math.max(1, Math.min(...need));
         for (const k2 of ['x', 'y', 'z']) { b.min[k2] += u[k2] * t; b.max[k2] += u[k2] * t; }
         moved += t;
@@ -6291,7 +6317,7 @@ export class StationViewer {
   }
 
   /**
-   * One layout of the station: 'pattern' (the pipeline's Radial or Row Pattern elements),
+   * One layout of the station: 'pattern' (the pipeline's Radial Pattern, Row Pattern or Spinal Tap elements),
    * 'blueprint' (every module back in its blueprint pose, and no layout kept), or, with neither,
    * the modules clustered by category around the plot's middle, in the Layers order.
    */

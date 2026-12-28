@@ -21,6 +21,7 @@
  *   { key, macro, category, isPier, position: {x,y,z}, rotation: {yaw,pitch,roll}, size?: {x,y,z} }
  * category is getModuleCategory's ('docks', 'structure', 'habitation', 'production', 'storage', 'defense').
  */
+import { placeSpine } from './spine-layout.js';
 
 const TOL = 30;
 /** The fewest modules that make a row (the linear pattern). */
@@ -354,6 +355,7 @@ export function describeStationPatterns(p) {
  *   its docking corridors clear
  */
 export function placeStationPattern(items, patterns, features = {}, { gap = 50, maxHeight = 20000, maxRadius = 8000 } = {}) {
+  if (features.spineUpright || features.spineLying) return placeSpine(items, { lying: !!features.spineLying, gap, maxHeight, maxRadius });
   const P = patterns || clone(DEFAULT_STATION_PATTERN);
   if (features.linear || features.linearFresh) return placeLinearRows(items, P, { gap, maxRadius, fresh: !!features.linearFresh });
   const S = P.spokes, H = P.helix, G = P.ring;
