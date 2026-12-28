@@ -98,6 +98,12 @@ viewer.lastLayoutArgs = { key: 'clusters', name: 'Category Clusters' };
 viewer.activeAlignmentBehavior = { key: 'anchor-center', name: 'Center' };
 
 // 4. Call loadStationPlanContents
+let modulesAtLastPanelRender = -1;
+const getById = document.getElementById.bind(document);
+document.getElementById = (id) => {
+  if (id === 'display-panel-container') modulesAtLastPanelRender = viewer.modulesGroup.children.length;
+  return getById(id);
+};
 await viewer.loadStationPlanContents(docksPlan);
 
 // Verify that blueprint mode is active
@@ -138,6 +144,8 @@ assert.ok(
   loadedDockGroup.position.y > 5000,
   `Module outside plot Y (${loadedDockGroup.position.y}) must not be clamped upon blueprint load`
 );
+// ... and the Layout panel, which may be open, was drawn again with the modules in place
+assert.strictEqual(modulesAtLastPanelRender, docksPlan.modules.length, 'the panel is drawn after the modules are in');
 // ... instead the plot grew around it: every module is inside the blueprint's BB
 assert.deepStrictEqual(viewer.modulesGroup.children.filter(m => viewer.isModuleOutsidePlot(m)).map(m => m.userData.macro), [], 'every module is inside the plot after the load');
 assert.ok(viewer.currentPlotConfig.y.plus > 5, 'the plot grew');

@@ -511,8 +511,8 @@ import('../src/module-display-panel.js').then(mod => {
   }
   console.log('Verified: Plot pill minimization toggle and load state functioning properly!');
 
-  // Test 12: Any loss of focus to the Layout panel minimizes the panel
-  console.log('\n--- Testing Layout Panel Loss of Focus Minimization ---');
+  // Test 12: Closing the Layout panel (what does so: test_floating_layout_panel.js)
+  console.log('\n--- Testing Layout Panel Minimization ---');
   const { minimizeLayoutPanel } = mod;
 
   const mockPanel = {
@@ -562,7 +562,7 @@ import('../src/module-display-panel.js').then(mod => {
   if (!isPlotPillMinimized()) {
     throw new Error('Expected Plot pill to also be minimized when Layout panel minimizes!');
   }
-  console.log('Verified: Loss of focus minimizes the Layout panel and resets Plot pill state!');
+  console.log('Verified: Minimizing hides the Layout panel and resets Plot pill state!');
 
   console.log('\n✅ ALL MODULE DISPLAY PANEL TESTS PASSED SUCCESSFULLY!');
 }).catch(err => {

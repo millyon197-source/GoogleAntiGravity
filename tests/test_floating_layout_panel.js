@@ -81,5 +81,22 @@ drag(panel.querySelector('.resize-e'), 50, 0);
 assert.deepStrictEqual(saved(), { left: 470, top: 124, width: 710, height: null });
 console.log('  ✓ dragged, resized, kept, put back; its controls still work');
 
+// 3. It stays open while the rest of the app is used, until it is closed
+const open = () => panel.style.display !== 'none' && toggle.classList.contains('active');
+const search = document.getElementById('module-search');
+for (const el of [document.getElementById('canvas-container'), document.getElementById('left-sidebar'), search]) {
+  for (const type of ['pointerdown', 'pointerup', 'click']) fire(el, type, 10, 10);
+}
+document.getElementById('btn-add-display-value').focus();
+search.focus();
+await new Promise(r => setTimeout(r, 40));
+assert.ok(open(), 'clicks and focus elsewhere leave it open');
+document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+assert.ok(!open(), 'Escape closes it');
+toggle.click(); assert.ok(open());
+document.getElementById('btn-close-display-panel').click();
+assert.ok(!open(), 'so does its close button');
+console.log('  ✓ stays open until closed');
+
 console.log('\n[SUCCESS] The Layout panel floats');
 process.exit(0);

@@ -87,7 +87,8 @@ import {
   isDockOrPierModule,
   getPierClampTunnelShapes,
   orientPierLanesOutward,
-  getActiveActionableElements
+  getActiveActionableElements,
+  renderDisplayPanel
 } from './module-display-panel.js';
 import { PlotBounds } from '../packages/domain/src/value-objects/plot-bounds.js';
 import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
@@ -1581,6 +1582,8 @@ export class StationViewer {
       this.toggleWireframe(true);
     }
     this.updatePlotBoxViolations();
+    // The Layout panel may be open: its pattern labels tell what this blueprint has
+    renderDisplayPanel();
   }
 
   /**

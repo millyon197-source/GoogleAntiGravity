@@ -5697,26 +5697,9 @@ export function initModuleDisplayPanel(viewer) {
     });
   }
 
-  // Any loss of focus to the Layout panel minimizes the panel
-  if (typeof document !== 'undefined' && typeof window !== 'undefined' && !window._layoutPanelFocusListenerAttached) {
-    window._layoutPanelFocusListenerAttached = true;
-
-    // 1. Pointerdown / click outside the Layout panel minimizes the panel
-    document.addEventListener('pointerdown', (e) => {
-      const panel = document.getElementById('module-display-panel');
-      const toggle = document.getElementById('btn-toggle-display-panel');
-      if (!panel) return;
-
-      const isOpen = panel.style.display !== 'none' && !panel.classList.contains('hidden');
-      if (isOpen) {
-        // If click is outside the Layout panel and not on the toggle button
-        if (!panel.contains(e.target) && (!toggle || (!toggle.contains(e.target) && toggle !== e.target))) {
-          minimizeLayoutPanel();
-        }
-      }
-    });
-
-    // 2. Escape key minimizes the panel
+  // The panel stays open while the station is worked on; Escape, ✕ or the Layout button closes it
+  if (typeof document !== 'undefined' && typeof window !== 'undefined' && !window._layoutPanelEscapeListenerAttached) {
+    window._layoutPanelEscapeListenerAttached = true;
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         const panel = document.getElementById('module-display-panel');
@@ -5724,22 +5707,6 @@ export function initModuleDisplayPanel(viewer) {
           minimizeLayoutPanel();
         }
       }
-    });
-  }
-
-  // Focusout on panelCard minimizes the panel if focus moves outside
-  if (panelCard) {
-    panelCard.addEventListener('focusout', (e) => {
-      setTimeout(() => {
-        const active = typeof document !== 'undefined' ? document.activeElement : null;
-        const toggle = document.getElementById('btn-toggle-display-panel');
-        if (active && active !== document.body && !panelCard.contains(active) && (!toggle || (!toggle.contains(active) && toggle !== active))) {
-          const isOpen = panelCard.style.display !== 'none' && !panelCard.classList.contains('hidden');
-          if (isOpen) {
-            minimizeLayoutPanel();
-          }
-        }
-      }, 10);
     });
   }
 
