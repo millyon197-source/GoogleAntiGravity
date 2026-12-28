@@ -87,6 +87,7 @@ import {
   getPierClampTunnelShapes,
   orientPierLanesOutward,
   getActiveActionableElements,
+  getDecoratorSteps,
   renderDisplayPanel,
   isPatternDecorator
 } from './module-display-panel.js';
@@ -5872,6 +5873,79 @@ export class StationViewer {
     });
   }
 
+  /**
+   * The Actionable Decorators, processed in the order the panel shows them (getDecoratorSteps), each
+   * on the result of the ones above it:
+   * - Layers: the order the modules are placed in; with no layout above it, places them in
+   *   category clusters.
+   * - Alignment Anchor: places the modules in layers from that anchor; below a pattern layout, moves
+   *   the station as it stands to the anchor (anchorStation).
+   * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap): lays the station out in the middle
+   *   of the plot, replacing whatever placement is above it.
+   * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode.
+   */
+  processDecorators(steps = getDecoratorSteps()) {
+    if (isBlueprintModeActive() || !this.modulesGroup || this.modulesGroup.children.length === 0) return;
+    let placing = null, anchor = null, moveTo = null;
+    for (const step of steps) {
+      if (isPatternDecorator(step.decoratorId)) { placing = 'pattern'; moveTo = null; }
+      else if (step.decoratorId === 'alignment-anchor') {
+        if (placing === 'pattern') moveTo = step;
+        else { placing = 'anchor'; anchor = step; }
+      } else if (step.decoratorId !== 'layers' && step.decoratorId !== 'order-of-layout') {
+        this.applyDisplayPlacementBehavior(step.decoratorId, step.key, step.name);
+      }
+    }
+    console.log(`[StationViewer] Processing decorators in order: ${steps.map(s => s.name).join(' > ')}`);
+
+    // A pattern layout turned the modules; other placements start from the blueprint's rotations
+    if (this.lastLayoutArgs?.key === 'pattern' && placing !== 'pattern') this.restoreBlueprintRotations();
+    this.activeAlignmentBehavior = null;
+    if (placing === 'pattern') {
+      this.applyLayoutBehavior('pattern', 'Station Pattern');
+      if (moveTo) this.anchorStation(moveTo.key);
+    } else if (placing === 'anchor') {
+      this.lastLayoutArgs = { key: 'clusters', name: 'Category Clusters' };
+      this.applyAlignmentBehavior(anchor.key, anchor.name);
+    } else {
+      this.applyLayoutBehavior('clusters', 'Category Clusters');
+    }
+  }
+
+  /**
+   * Moves the whole station, as it stands, to an Alignment Anchor: Ground Floor: down to the plot's
+   * floor; Origin: its middle to (0, 0, 0); Bounding Center and Compact Core: its middle to the
+   * plot's; X-Reflection: to the plot's -X side. Never past the plot's walls.
+   * @param {string} anchorKey the anchor element's behaviorKey
+   */
+  anchorStation(anchorKey) {
+    const modules = this.modulesGroup.children;
+    const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
+    const boxes = modules.map(m => this.getModuleWorldBoundingBox(m));
+    const key = (anchorKey || '').toLowerCase();
+    const move = { x: 0, y: 0, z: 0 };
+    for (const [axis, lo, hi, middle] of [['x', pb.minX, pb.maxX, pb.centerX], ['y', pb.minY, pb.maxY, pb.centerY], ['z', pb.minZ, pb.maxZ, pb.centerZ]]) {
+      const min = Math.min(...boxes.map(b => b.min[axis])), max = Math.max(...boxes.map(b => b.max[axis]));
+      if (key.includes('origin')) move[axis] = -(min + max) / 2;
+      else if (key.includes('center') || key.includes('compact')) move[axis] = middle - (min + max) / 2;
+      else if ((key.includes('ground') && axis === 'y') || (key.includes('mirror') && axis === 'x')) move[axis] = lo - min;
+      move[axis] = Math.max(lo - min, Math.min(hi - max, move[axis]));
+    }
+    for (const m of modules) {
+      m.position.set(m.position.x + move.x, m.position.y + move.y, m.position.z + move.z);
+      m.updateMatrixWorld(true);
+    }
+    this.updatePlotBoxViolations();
+  }
+
+  /** Every module turned as in the blueprint (its position kept). */
+  restoreBlueprintRotations() {
+    for (const m of this.modulesGroup.children) {
+      const r = m.userData?.originalRotation;
+      if (r) m.rotation.copy(computeModuleGroupRotation(r.yaw, r.pitch, r.roll));
+    }
+  }
+
   applyDisplayPlacementBehavior(valueId, behaviorKey, behaviorValue, activeEntries = null) {
     if (!this.modulesGroup || this.modulesGroup.children.length === 0) return;
 
@@ -6430,21 +6504,8 @@ export class StationViewer {
 
   applyLayersBehavior(key, name) {
     console.log(`[StationViewer] Layers behavior: "${name}" (${key})`);
-    const modules = this.modulesGroup.children;
-    if (modules.length === 0) return;
-
-    let targetCat = null;
-    const lower = (name || key || '').toLowerCase();
-    if (lower.includes('dock')) targetCat = 'docks';
-    else if (lower.includes('storage')) targetCat = 'storage';
-    else if (lower.includes('prod')) targetCat = 'production';
-    else if (lower.includes('hab')) targetCat = 'habitation';
-    else if (lower.includes('defense') || lower.includes('defence')) targetCat = 'defence';
-    else if (lower.includes('struct')) targetCat = 'structure';
-
-    if (targetCat) {
-      this.highlightModulesByFilter(targetCat);
-    }
+    if (this.modulesGroup.children.length === 0) return;
+    this.highlightLayer(key, name);
 
     // When Layers order or behavior changes, re-apply active layout to place modules in updated Layers category order
     if (this.lastLayoutArgs) {
@@ -6457,6 +6518,22 @@ export class StationViewer {
       } else {
         applyDocksVerticalOrientation(getDocksVerticalOrientation(), this);
       }
+    }
+  }
+
+  /** Highlights the modules of the category a Layers element names. */
+  highlightLayer(key, name) {
+    let targetCat = null;
+    const lower = (name || key || '').toLowerCase();
+    if (lower.includes('dock')) targetCat = 'docks';
+    else if (lower.includes('storage')) targetCat = 'storage';
+    else if (lower.includes('prod')) targetCat = 'production';
+    else if (lower.includes('hab')) targetCat = 'habitation';
+    else if (lower.includes('defense') || lower.includes('defence')) targetCat = 'defence';
+    else if (lower.includes('struct')) targetCat = 'structure';
+
+    if (targetCat) {
+      this.highlightModulesByFilter(targetCat);
     }
   }
 
@@ -6647,8 +6724,11 @@ export class StationViewer {
       return;
     }
 
-    // If alignment anchor is active, re-align modules to the updated plot size
-    if (this.activeAlignmentBehavior) {
+    // The Actionable Decorators, in order, for the updated plot size; without any:
+    // if alignment anchor is active, re-align modules
+    if (getDecoratorSteps().length > 0 && this.modulesGroup) {
+      this.processDecorators();
+    } else if (this.activeAlignmentBehavior) {
       this.applyAlignmentBehavior(this.activeAlignmentBehavior.key, this.activeAlignmentBehavior.name, this.activeAlignmentBehavior.activeEntries);
     } else if (this.lastLayoutArgs) {
       // Re-apply active layout to keep modules constrained inside updated plot box

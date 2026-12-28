@@ -356,6 +356,16 @@ export function detectElementConflicts(candidate, existingElements = activeActio
  * The order of addition and placement establishes the order of evaluation.
  */
 export function refreshLayerNumbers() {
+  // The layers are one card in the panel, at the first one's place: keep them together there
+  const firstLayer = activeActionableElements.findIndex(e => e.decoratorId === 'layers');
+  if (firstLayer !== -1) {
+    const isLayer = (e) => e.decoratorId === 'layers';
+    activeActionableElements = [
+      ...activeActionableElements.slice(0, firstLayer),
+      ...activeActionableElements.filter(isLayer),
+      ...activeActionableElements.slice(firstLayer).filter(e => !isLayer(e))
+    ];
+  }
   let count = 0;
   activeActionableElements.forEach(item => {
     if (item.decoratorId === 'layers') {
@@ -522,6 +532,7 @@ export function removeActionableElement(idOrElementId) {
     saveActionableElements(activeActionableElements);
 
     if (activeViewerInstance) {
+      if (removed.decoratorId === 'alignment-anchor') activeViewerInstance.activeAlignmentBehavior = null;
       const layerOrder = getLayerPlacementCategoryOrder();
       applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance, true);
     }
@@ -535,15 +546,32 @@ export function removeActionableElement(idOrElementId) {
 }
 
 /**
- * Move an actionable element up or down in progression.
+ * The actionable decorators in the order the panel shows them, top to bottom: one step per card (the
+ * layers are one card). This is the order they are processed in.
+ * @returns {Array<{ decoratorId: string, name: string, key: string, elements: Array<object> }>}
+ */
+export function getDecoratorSteps() {
+  const steps = [];
+  for (const e of activeActionableElements) {
+    const layers = e.decoratorId === 'layers' && steps.find(s => s.decoratorId === 'layers');
+    if (layers) { layers.elements.push(e); continue; }
+    steps.push({ decoratorId: e.decoratorId, name: e.elementName, key: e.behaviorKey || e.elementId, elements: [e] });
+  }
+  return steps;
+}
+
+/**
+ * Move an actionable element's card up or down in progression, past the next card (all the layers
+ * move together: they are one card).
  */
 export function moveActionableElement(id, direction) {
-  const idx = activeActionableElements.findIndex(e => e.id === id);
+  const cards = getDecoratorSteps().map(s => s.elements);
+  const idx = cards.findIndex(els => els.some(e => e.id === id));
   if (idx === -1) return;
   const newIdx = idx + direction;
-  if (newIdx < 0 || newIdx >= activeActionableElements.length) return;
-  const item = activeActionableElements.splice(idx, 1)[0];
-  activeActionableElements.splice(newIdx, 0, item);
+  if (newIdx < 0 || newIdx >= cards.length) return;
+  cards.splice(newIdx, 0, cards.splice(idx, 1)[0]);
+  activeActionableElements = cards.flat();
   refreshLayerNumbers();
   saveActionableElements(activeActionableElements);
 
@@ -561,13 +589,23 @@ export function moveActionableElement(id, direction) {
  * Reorder an actionable element to a specific target index via hand placement.
  */
 export function reorderActionableElement(draggedId, targetIndex) {
-  const idx = activeActionableElements.findIndex(e => e.id === draggedId);
+  // ('layers': the Layers card, all its layers)
+  const idx = activeActionableElements.findIndex(e => e.id === draggedId || (draggedId === 'layers' && e.decoratorId === 'layers'));
   if (idx === -1) return;
-  const item = activeActionableElements.splice(idx, 1)[0];
-  if (targetIndex >= 0 && targetIndex <= activeActionableElements.length) {
-    activeActionableElements.splice(targetIndex, 0, item);
+  if (draggedId === 'layers') {
+    // the target index counts the card as one element taken out; count all its layers instead
+    const before = targetIndex >= idx ? targetIndex + 1 : targetIndex;
+    const layers = activeActionableElements.filter(e => e.decoratorId === 'layers');
+    const head = activeActionableElements.slice(0, before).filter(e => e.decoratorId !== 'layers');
+    const tail = activeActionableElements.slice(before).filter(e => e.decoratorId !== 'layers');
+    activeActionableElements = [...head, ...layers, ...tail];
   } else {
-    activeActionableElements.push(item);
+    const item = activeActionableElements.splice(idx, 1)[0];
+    if (targetIndex >= 0 && targetIndex <= activeActionableElements.length) {
+      activeActionableElements.splice(targetIndex, 0, item);
+    } else {
+      activeActionableElements.push(item);
+    }
   }
   refreshLayerNumbers();
   saveActionableElements(activeActionableElements);
@@ -651,6 +689,9 @@ export function removeDecoratorFromPipeline(decoratorId) {
   activeActionableElements = activeActionableElements.filter(e => e.decoratorId !== decoratorId);
   refreshLayerNumbers();
   saveActionableElements(activeActionableElements);
+  if (activeViewerInstance) {
+    applyModuleDisplayBehavior('layers', getLayerPlacementCategoryOrder().join(' > '), 'layer-reorder', activeViewerInstance, true);
+  }
   if (typeof document !== 'undefined') {
     renderDisplayPanel();
   }
@@ -1209,9 +1250,11 @@ export function setBlueprintModeActive(active, viewer = null) {
     }
   } else {
     if (targetViewer && typeof targetViewer.applyLayoutBehavior === 'function') {
-      // The layout in the pipeline (Radial or Row Pattern) wins; else the last layout, else the modules
+      // The Actionable panel's decorators, in order; without any the last layout, else the modules
       // clustered by category
-      if (activeActionableElements.some(e => isPatternDecorator(e.decoratorId))) {
+      if (activeActionableElements.length > 0 && typeof targetViewer.processDecorators === 'function') {
+        targetViewer.processDecorators();
+      } else if (activeActionableElements.some(e => isPatternDecorator(e.decoratorId))) {
         targetViewer.applyLayoutBehavior('pattern', 'Station Pattern');
       } else if (targetViewer.lastLayoutArgs && !targetViewer.lastLayoutArgs.key.includes('blueprint')) {
         targetViewer.applyLayoutBehavior(targetViewer.lastLayoutArgs.key, targetViewer.lastLayoutArgs.name);
@@ -4299,8 +4342,12 @@ export function applyModuleDisplayBehavior(valueId, behaviorValue, behaviorKey, 
     return;
   }
 
-  // Dispatch to viewer placement and display pipeline
-  if (typeof targetViewer.applyDisplayPlacementBehavior === 'function') {
+  // A decorator in the Actionable panel: the whole panel is processed, top to bottom
+  const listed = activeActionableElements.some(e => e.decoratorId === valueId || behaviorKey === 'layer-reorder');
+  if (listed && typeof targetViewer.processDecorators === 'function') {
+    if (valueId === 'layers' && behaviorKey !== 'layer-reorder') targetViewer.highlightLayer(behaviorKey, behaviorValue);
+    targetViewer.processDecorators();
+  } else if (typeof targetViewer.applyDisplayPlacementBehavior === 'function') {
     targetViewer.applyDisplayPlacementBehavior(valueId, behaviorKey, behaviorValue, activeEntries);
   }
 
