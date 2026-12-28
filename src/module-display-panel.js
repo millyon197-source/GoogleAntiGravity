@@ -435,7 +435,7 @@ export function syncLayersToDisplayValues() {
  * Add only the selected drop-down element into the Actionable Panel,
  * deciding and resolving any conflicts with existing members.
  * For Layers additions, the order of addition establishes the order of evaluation. A new Layers card
- * goes above the pattern layout, if there is one, so that the pattern follows it; a layer added to a
+ * goes above the pattern layout, if there is one, so that it takes effect; a layer added to a
  * card already there leaves the card where it is. So does a pattern: it goes in the place of the one it
  * replaces, or next to the Radial Pattern's other cards, on the same side of the Layers card.
  */
@@ -575,13 +575,19 @@ export function getDecoratorSteps() {
 }
 
 /**
- * Whether the Layers card is above the pattern layout in the panel, so that the pattern follows its
- * order. The layout is made at its last card (the Radial Pattern may have several).
+ * Whether the Layers card is above the pattern layout in the panel: then the kinds it lists are placed
+ * in its order, and the pattern arranges only the others. The layout is made at its last card (the Radial Pattern may have several).
  */
 export function layersSteerPattern() {
   const steps = getDecoratorSteps();
   const layers = steps.findIndex(s => s.decoratorId === 'layers');
   return layers !== -1 && steps.slice(layers + 1).some(s => isPatternDecorator(s.decoratorId));
+}
+
+/** The kinds of module the Layers card lists (getModuleCategory's names), in its order. */
+export function getListedLayerCategories() {
+  const listed = new Set(activeActionableElements.filter(e => e.decoratorId === 'layers').map(e => (e.category || '').toLowerCase()));
+  return listed.size ? getLayerPlacementCategoryOrder().slice(0, listed.size) : [];
 }
 
 /**
@@ -5173,7 +5179,7 @@ export function createUnifiedLayersCard(allLayers, activeIndex) {
   } else if (activeActionableElements.some(e => isPatternDecorator(e.decoratorId)) && !layersSteerPattern()) {
     const belowBadge = document.createElement('span');
     belowBadge.className = 'badge-skipped-yellow';
-    belowBadge.title = 'Decorators are processed top to bottom: move Layers above the pattern for the pattern to follow this order';
+    belowBadge.title = 'Decorators are processed top to bottom: move Layers above the pattern to place these kinds in this order, and leave the pattern the others';
     belowBadge.textContent = 'Below the pattern: not used';
     titleGroup.appendChild(belowBadge);
   }

@@ -89,11 +89,13 @@ import {
   getActiveActionableElements,
   getDecoratorSteps,
   layersSteerPattern,
+  getListedLayerCategories,
   renderDisplayPanel,
   isPatternDecorator
 } from './module-display-panel.js';
 import { PlotBounds } from '../packages/domain/src/value-objects/plot-bounds.js';
 import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
+import { placeLayersBlock, splitByLayers } from '../packages/domain/src/services/layers-block.js';
 
 /** A plain copy of a box ({min, max}), to slide without touching the original. */
 const v3box = (b) => ({ min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } });
@@ -5877,9 +5879,10 @@ export class StationViewer {
   /**
    * The Actionable Decorators, processed in the order the panel shows them (getDecoratorSteps), each
    * on the result of the ones above it:
-   * - Layers: the order the kinds of module are placed in. A pattern layout below it stacks them in
-   *   it, the first at the bottom; one above it keeps its own arrangement. An anchor uses it wherever
-   *   it is; on its own, category clusters.
+   * - Layers: the order the kinds of module are placed in. With a pattern layout below it, the kinds
+   *   it lists are stacked in it, the first at the bottom, and the pattern arranges only the others,
+   *   on top; a pattern above it arranges them all. An anchor uses it wherever it is; on its own,
+   *   category clusters.
    * - Alignment Anchor: places the modules in layers from that anchor; below a pattern layout, moves
    *   the station as it stands to the anchor (anchorStation).
    * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap): lays the station out in the middle
@@ -6187,7 +6190,8 @@ export class StationViewer {
   /**
    * The Station Pattern layout: placeStationPattern with the pipeline's pattern elements and the
    * blueprint's patterns (A600's where the blueprint lacks one), the axis at the plot's middle and
-   * the station centred in its height. Returns false when no pattern element is in the pipeline.
+   * the station centred in its height. With the Layers decorator above the pattern, the kinds it lists
+   * are not the pattern's: they are stacked under it (placeLayersBlock). Returns false when no pattern element is in the pipeline.
    */
   placeStationPatternLayout() {
     const modules = this.modulesGroup.children;
@@ -6197,12 +6201,28 @@ export class StationViewer {
     const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
     const bb = getPlotBoundingBox(plotConfig);
     const items = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
-    // With the Layers decorator above the pattern, its order is the order the kinds are laid out in
-    const categoryOrder = layersSteerPattern() ? getLayerPlacementCategoryOrder() : null;
-    // (these set the modules' real boxes side by side; many models have theirs off their origin)
-    if (categoryOrder || features.spineUpright || features.spineLying) for (const it of items) Object.assign(it, this.moduleBoxUnturned(it.key));
     const halfSpan = Math.min(bb.maxX - bb.minX, bb.maxZ - bb.minZ) / 2;
-    const poses = this.layStationPattern(items, patterns, features, bb, Math.max(2000, halfSpan - 500), categoryOrder);
+    const reach = Math.max(2000, halfSpan - 500);
+    const categoryOrder = layersSteerPattern() ? getListedLayerCategories() : [];
+    const { listed, rest } = splitByLayers(items, categoryOrder);
+    // The kinds in the Layers first, on the plot's floor; the pattern has the room above them
+    const room = { ...bb };
+    if (listed.length) {
+      room.minY = Math.min(bb.maxY - 1000, this.layLayersBlock(listed, categoryOrder, bb, reach) + 100);
+      room.centerY = (room.minY + room.maxY) / 2;
+    }
+    // (the spines set the modules' real boxes side by side; many models have theirs off their origin)
+    if (features.spineUpright || features.spineLying) for (const it of rest) Object.assign(it, this.moduleBoxUnturned(it.key));
+    let poses = rest.length ? this.layStationPattern(rest, patterns, features, room, reach) : new Map();
+    // Too tall for the room left: again, that much lower (the blueprint's own rows, which would be
+    // kept as they are: as fresh rows)
+    for (let k = 0, lower = { ...room }; k < 5 && listed.length && rest.length; k++) {
+      const { min, max } = this.heightOf(rest.map(it => it.key));
+      const excess = max - min - (room.maxY - room.minY);
+      if (excess <= 0) break;
+      lower = { ...lower, maxY: lower.maxY - Math.max(excess, 500) };
+      poses = this.layStationPattern(rest, patterns, { ...features, linearFresh: features.linear || features.linearFresh }, lower, reach);
+    }
     // What a big plan still pushes past the plot (the pattern needs more room than the plot has)
     // comes back just inside the edge, then off whatever it lands on (moveModulesClear: the nearest
     // clear place, out of every pier zone). Those modules leave the pattern; the rest keep it.
@@ -6212,7 +6232,7 @@ export class StationViewer {
         if (!poses.get(m)?.flexible) continue;
         const b = this.getModuleWorldBoundingBox(m);
         const d = { x: 0, y: 0, z: 0 };
-        for (const [k, lo, hi] of [['x', bb.minX, bb.maxX], ['y', bb.minY, bb.maxY], ['z', bb.minZ, bb.maxZ]]) {
+        for (const [k, lo, hi] of [['x', room.minX, room.maxX], ['y', room.minY, room.maxY], ['z', room.minZ, room.maxZ]]) {
           if (b.max[k] - b.min[k] > hi - lo) continue;
           if (b.min[k] < lo) d[k] = lo - b.min[k] + 1;
           else if (b.max[k] > hi) d[k] = hi - b.max[k] - 1;
@@ -6220,14 +6240,53 @@ export class StationViewer {
         if (!d.x && !d.y && !d.z) continue;
         m.position.x += d.x; m.position.y += d.y; m.position.z += d.z;
         m.updateMatrixWorld(true);
-        moveModulesClear([m], modules, bb, this, { gap: 15 });
+        moveModulesClear([m], modules, room, this, { gap: 15 });
         this.stationPatternOverflow.push(m);
       }
     }
+    if (listed.length) this.joinLayersAndPattern(listed.map(it => it.key), rest.map(it => it.key), bb);
     // Piers the layout placed (not the blueprint's): each one whose docking corridors are blocked,
     // or that blocks another pier's, goes with its mount to the nearest spot where neither is so
-    this.stationPatternPiersMoved = this.clearLaidOutPierCorridors(modules.filter(m => poses.get(m)?.pierSlot && isPierModule(m)), bb);
+    const ownPlace = new Set(listed.map(it => it.key));
+    const free = (m) => ownPlace.has(m) || poses.get(m)?.pierSlot;
+    const piers = modules.filter(isPierModule);
+    this.stationPatternPiersMoved = this.clearLaidOutPierCorridors(piers.filter(free), bb);
+    // (a pier on the pattern's own spoke stays on it: only up or down, off the Layers' block)
+    if (listed.length) this.stationPatternPiersMoved += this.clearLaidOutPierCorridors(piers.filter(m => !free(m)), bb, { sideways: 0 });
     return true;
+  }
+
+  /**
+   * Places the modules of the kinds the Layers list (placeLayersBlock) at the plot's middle, the
+   * lowest on its floor. Returns the height (scene y) of the highest one's top.
+   */
+  layLayersBlock(listed, categoryOrder, bb, maxRadius) {
+    for (const it of listed) Object.assign(it, this.moduleBoxUnturned(it.key));
+    const { poses } = placeLayersBlock(listed, { categoryOrder, maxRadius });
+    for (const [m, p] of poses) {
+      m.position.set(bb.centerX + p.x, bb.minY + p.y, bb.centerZ - p.z);
+      m.rotation.copy(computeModuleGroupRotation(p.yaw, p.pitch, p.roll));
+      m.updateMatrixWorld(true);
+    }
+    const span = this.heightOf(listed.map(it => it.key));
+    for (const { key: m } of listed) { m.position.y += bb.minY - span.min; m.updateMatrixWorld(true); }
+    return span.max + bb.minY - span.min;
+  }
+
+  /** The lowest and highest y of the modules' boxes. */
+  heightOf(mods) {
+    const boxes = mods.map(m => this.getModuleWorldBoundingBox(m));
+    return { min: Math.min(...boxes.map(b => b.min.y)), max: Math.max(...boxes.map(b => b.max.y)) };
+  }
+
+  /** Brings the pattern's modules down onto the Layers' block, and the two together to the plot's mid height. */
+  joinLayersAndPattern(block, pattern, bb, gap = 100) {
+    const lift = (mods, d) => { for (const m of mods) { m.position.y += d; m.updateMatrixWorld(true); } };
+    const low = this.heightOf(block);
+    if (pattern.length) lift(pattern, low.max + gap - this.heightOf(pattern).min);
+    const all = this.heightOf([...block, ...pattern]);
+    const d = bb.centerY - (all.min + all.max) / 2;
+    lift([...block, ...pattern], all.max - all.min <= bb.maxY - bb.minY ? d : 0);
   }
 
   /**
@@ -6238,9 +6297,10 @@ export class StationViewer {
    * stays; one with no such spot near enough stays where it was.
    * @param {Array<object>} piers
    * @param {object} pb the plot's bounding box
+   * @param {{ sideways?: number }} [options] how far along X and Z it may move (m)
    * @returns {number} how many piers moved
    */
-  clearLaidOutPierCorridors(piers, pb) {
+  clearLaidOutPierCorridors(piers, pb, { sideways = 6000 } = {}) {
     if (!piers.length) return 0;
     const mods = this.modulesGroup.children.filter(m => m.visible !== false);
     this.modulesGroup.updateMatrixWorld(true);
@@ -6253,7 +6313,7 @@ export class StationViewer {
     const blocks = (pier, boxes) => tunnels.get(pier).some(t => t.pieces.some(pc => boxes.some(([m, b]) => !lets(m, pier) && hits(pc, b))));
     // the offsets to try, nearest first (sideways and up or down, within a few km)
     const offsets = [];
-    for (let dx = -6000; dx <= 6000; dx += 500) for (let dz = -6000; dz <= 6000; dz += 500) for (let dy = -6000; dy <= 6000; dy += 500) offsets.push(new THREE.Vector3(dx, dy, dz));
+    for (let dx = -sideways; dx <= sideways; dx += 500) for (let dz = -sideways; dz <= sideways; dz += 500) for (let dy = -6000; dy <= 6000; dy += 500) offsets.push(new THREE.Vector3(dx, dy, dz));
     offsets.sort((a, b) => a.length() - b.length());
     let moved = 0;
     // (one with no clear spot is tried once more after the others have moved)
@@ -6287,14 +6347,13 @@ export class StationViewer {
    * One placement of the Station Pattern layout at a given reach: placeStationPattern, the station
    * centred in the plot, then the slide pass with the real world boxes. Returns the poses.
    */
-  layStationPattern(items, patterns, features, bb, maxRadius, categoryOrder = null) {
-    const modules = this.modulesGroup.children;
+  layStationPattern(items, patterns, features, bb, maxRadius) {
+    const modules = items.map(it => it.key);
     const poses = placeStationPattern(items, patterns, features, {
       gap: 50,
       // the whole station's height (placeStationPattern leaves room for what goes below the base)
       maxHeight: Math.max(2000, (bb.maxY - bb.minY) - 1000),
-      maxRadius,
-      categoryOrder
+      maxRadius
     });
     let minY = Infinity, maxY = -Infinity;
     for (const it of items) {

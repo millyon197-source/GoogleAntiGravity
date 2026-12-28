@@ -21,8 +21,7 @@
  *   { key, macro, category, isPier, position: {x,y,z}, rotation: {yaw,pitch,roll}, size?: {x,y,z} }
  * category is getModuleCategory's ('docks', 'structure', 'habitation', 'production', 'storage', 'defense').
  */
-import { placeSpine, middle, inOrder } from './spine-layout.js';
-import { placeRadialLayers } from './radial-layers.js';
+import { placeSpine } from './spine-layout.js';
 
 const TOL = 30;
 /** The fewest modules that make a row (the linear pattern). */
@@ -347,10 +346,7 @@ export function describeStationPatterns(p) {
  * @param {{ gap?: number, maxHeight?: number }} [options] maxHeight: the most the column's levels may
  *   rise above the base (the plot's room), default 20 km; maxRadius: how far out the station may
  *   reach (the base frame's rings stop short of it by the longest pier, then continue on a level
- *   below; the arms multiply rather than pass it), default 8 km; categoryOrder: the kinds of module
- *   in the Layers order (default none: the pattern's own arrangement). With it every layout puts the
- *   kinds one above the other in that order, the first at the bottom, and is laid out anew even where
- *   the blueprint has the pattern; the items then need their real boxes (size and centre)
+ *   below; the arms multiply rather than pass it), default 8 km
  * @returns {Map<any, {x:number,y:number,z:number,yaw:number,pitch:number,roll:number,flexible:boolean,slide?:object,slideOrder?:number}>}
  *   by item key; flexible: not taken from the blueprint, so free to slide outward when it overlaps;
  *   slide (the rows layout): the direction to slide in (plan coordinates) instead of out from the
@@ -358,11 +354,10 @@ export function describeStationPatterns(p) {
  *   its mount) put where the layout chose, not where the blueprint has it, so free to move to keep
  *   its docking corridors clear
  */
-export function placeStationPattern(items, patterns, features = {}, { gap = 50, maxHeight = 20000, maxRadius = 8000, categoryOrder = null } = {}) {
-  if (features.spineUpright || features.spineLying) return placeSpine(items, { lying: !!features.spineLying, gap, maxHeight, maxRadius, categoryOrder });
+export function placeStationPattern(items, patterns, features = {}, { gap = 50, maxHeight = 20000, maxRadius = 8000 } = {}) {
+  if (features.spineUpright || features.spineLying) return placeSpine(items, { lying: !!features.spineLying, gap, maxHeight, maxRadius });
   const P = patterns || clone(DEFAULT_STATION_PATTERN);
-  if (features.linear || features.linearFresh) return placeLinearRows(items, P, { gap, maxRadius, fresh: !!features.linearFresh, categoryOrder });
-  if (categoryOrder) return placeRadialLayers(items, P, features, { categoryOrder, gap, maxHeight, maxRadius });
+  if (features.linear || features.linearFresh) return placeLinearRows(items, P, { gap, maxRadius, fresh: !!features.linearFresh });
   const S = P.spokes, H = P.helix, G = P.ring;
   const out = new Map();
   const ax = P.axis?.x || 0, az = P.axis?.z || 0, by = P.baseY || 0;
@@ -669,18 +664,16 @@ export function placeStationPattern(items, patterns, features = {}, { gap = 50, 
  * bottom. In each layer the modules go along rows a multiple of the step apart (the pattern's pitch,
  * or more when a module is longer), centred; a full row (as long as the plot allows) starts the next
  * one beside it, alternating sides; a full layer the next one further up or down. Piers at the
- * spine rows' ends, pointing out along the rows. Given a categoryOrder, the layers are one kind each,
- * stacked in that order from the bottom up, and the piers are past the ends of them all, at the
- * height of the docks' place in it.
+ * spine rows' ends, pointing out along the rows.
  * @returns {Map} as placeStationPattern's
  */
-function placeLinearRows(items, P, { gap = 50, maxRadius = 8000, fresh = false, categoryOrder = null } = {}) {
+function placeLinearRows(items, P, { gap = 50, maxRadius = 8000, fresh = false } = {}) {
   const L = P.linear || clone(DEFAULT_STATION_PATTERN.linear);
   const out = new Map();
   const by = P.baseY || 0;
   const size = (it) => it.size || { x: 100, y: 100, z: 100 };
   const along = (it, off) => { const s = size(it), a = off * Math.PI / 180; return Math.abs(Math.cos(a)) * s.z + Math.abs(Math.sin(a)) * s.x; };
-  if (L.present && !fresh && !categoryOrder) {
+  if (L.present && !fresh) {
     const cx = L.centre?.x || 0, cz = L.centre?.z || 0;
     for (const it of items) out.set(it.key, { x: it.position.x - cx, y: it.position.y - by, z: it.position.z - cz, yaw: norm(yawOf(it)), pitch: it.rotation?.pitch || 0, roll: it.rotation?.roll || 0, flexible: false });
     return out;
@@ -764,65 +757,41 @@ function placeLinearRows(items, P, { gap = 50, maxRadius = 8000, fresh = false, 
   };
 
   // Stack the layers: up from the spine, then down from it
+  const spineSubs = layRows(spine, spineRoom);
+  const spineTall = tall(spine);
   const placeSub = (sub, y) => { for (const r of sub) for (const e of r.row) put(e.it, e.u, y, r.v, dir + offOf(e.it)); };
-  const subTall = (sub) => tall(sub.flatMap(r => r.row.map(e => e.it)));
-  let spineSubs, pierY = 0;
-  if (categoryOrder) {
-    spineSubs = [];
-    let floor = 0, pierSet = false;
-    const docksAt = categoryOrder.indexOf('docks');
-    for (const { category, list } of inOrder(items.filter(it => !it.isPier && !mounts.has(it)), categoryOrder)) {
-      list.sort(category === 'structure' ? (a, b) => uOf(a) - uOf(b) : byGoods);
-      for (const sub of layRows(list, spineRoom)) {
-        const t = subTall(sub), y = floor + t / 2, at = categoryOrder.indexOf(category);
-        if (!pierSet && (at === -1 || at >= docksAt)) { pierY = category === 'docks' ? y : floor; pierSet = true; }
-        placeSub(sub, y);
-        // (the module's box where its origin was put, level)
-        for (const { it } of sub.flatMap(r => r.row)) {
-          const p = out.get(it.key), o = middle(it, p.yaw);
-          Object.assign(p, { x: p.x - o.x, y: p.y - o.y, z: p.z - o.z, pitch: 0, roll: 0 });
-        }
-        spineSubs.push(sub);
-        floor += t + gap;
+  let topY = 0, topTall = spineTall, botY = 0, botTall = spineTall;
+  spineSubs.forEach((sub, i) => {
+    const y = i === 0 ? 0 : topY + (topTall + tall(sub.flatMap(r => r.row.map(e => e.it)))) / 2 + gap;
+    placeSub(sub, y);
+    if (i > 0) { topY = y; topTall = tall(sub.flatMap(r => r.row.map(e => e.it))); }
+  });
+  const stack = (list, dy, upward) => {
+    if (!list.length) return;
+    for (const sub of layRows(list, spineRoom)) {
+      const t = tall(sub.flatMap(r => r.row.map(e => e.it)));
+      if (upward) {
+        const want = dy != null ? Math.abs(dy) : 0;
+        topY = Math.max(topY + (topTall + t) / 2 + gap, want); topTall = t;
+        placeSub(sub, topY);
+      } else {
+        const want = dy != null ? -Math.abs(dy) : 0;
+        botY = Math.min(botY - (botTall + t) / 2 - gap, want); botTall = t;
+        placeSub(sub, botY);
       }
     }
-    if (!pierSet) pierY = floor;
-  } else {
-    spineSubs = layRows(spine, spineRoom);
-    const spineTall = tall(spine);
-    let topY = 0, topTall = spineTall, botY = 0, botTall = spineTall;
-    spineSubs.forEach((sub, i) => {
-      const y = i === 0 ? 0 : topY + (topTall + tall(sub.flatMap(r => r.row.map(e => e.it)))) / 2 + gap;
-      placeSub(sub, y);
-      if (i > 0) { topY = y; topTall = tall(sub.flatMap(r => r.row.map(e => e.it))); }
-    });
-    const stack = (list, dy, upward) => {
-      if (!list.length) return;
-      for (const sub of layRows(list, spineRoom)) {
-        const t = tall(sub.flatMap(r => r.row.map(e => e.it)));
-        if (upward) {
-          const want = dy != null ? Math.abs(dy) : 0;
-          topY = Math.max(topY + (topTall + t) / 2 + gap, want); topTall = t;
-          placeSub(sub, topY);
-        } else {
-          const want = dy != null ? -Math.abs(dy) : 0;
-          botY = Math.min(botY - (botTall + t) / 2 - gap, want); botTall = t;
-          placeSub(sub, botY);
-        }
-      }
-    };
-    stack(upProds, L.layers?.production?.above, true);
-    const habs = items.filter(it => it.category === 'habitation' && !mounts.has(it)).sort(byGoods);
-    // (each layer at least its pattern height over or under the spine, and clear of the one before)
-    stack(habs, L.layers?.habitation?.above, true);
-    stack(downProds, L.layers?.production?.below, false);
-    stack(items.filter(it => it.category === 'storage' && !mounts.has(it)).sort(byGoods), null, false);
-  }
+  };
+  stack(upProds, L.layers?.production?.above, true);
+  const habs = items.filter(it => it.category === 'habitation' && !mounts.has(it)).sort(byGoods);
+  // (each layer at least its pattern height over or under the spine, and clear of the one before)
+  stack(habs, L.layers?.habitation?.above, true);
+  stack(downProds, L.layers?.production?.below, false);
+  stack(items.filter(it => it.category === 'storage' && !mounts.has(it)).sort(byGoods), null, false);
 
   // Piers: past the spine's farthest row end on each side, pointing out along the rows; on each
   // side side by side across, centred (alternately on the two sides). A pier and its mount take
   // the room of both: the mount keeps its blueprint pose relative to the pier.
-  const spineEnds = (sign) => Math.max(0, ...(categoryOrder ? spineSubs.flat() : spineSubs[0] || []).flatMap(r => r.row.map(e => sign * e.u + uExt(e.it) / 2)));
+  const spineEnds = (sign) => Math.max(0, ...(spineSubs[0] || []).flatMap(r => r.row.map(e => sign * e.u + uExt(e.it) / 2)));
   const rad = Math.PI / 180;
   // a pier at yaw y (its mount turned with it): its parts' (u, v) extents around the pier's origin
   const pierParts = (it, yaw) => {
@@ -847,7 +816,7 @@ function placeLinearRows(items, P, { gap = 50, maxRadius = 8000, fresh = false, 
       // the nearest edge (toward the rows) just clear of the farthest row end
       const u = sign > 0 ? spineEnds(1) + gap - q.u0 : -(spineEnds(-1) + gap) - q.u1;
       const pv = v - q.v0;
-      for (const part of q.parts) { put(part.it, u + part.du, pierY + (part.dy || 0), pv + part.dv, part.yaw, false); out.get(part.it.key).pierSlot = true; }
+      for (const part of q.parts) { put(part.it, u + part.du, part.dy || 0, pv + part.dv, part.yaw, false); out.get(part.it.key).pierSlot = true; }
       v += (q.v1 - q.v0) + gap;
     }
   }

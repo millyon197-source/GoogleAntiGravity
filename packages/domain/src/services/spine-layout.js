@@ -7,9 +7,7 @@
  * piers, half the defense, habitats, production, dock areas, storage, the rest, the other defense,
  * piers. The piers are at the spine's two ends, pointing outward, in pairs on opposite sides, with bare
  * spine beside them where there is room for it: that keeps their docking lanes clear. Structure that
- * the spine has no room for starts the ribs. Given a categoryOrder (the Layers decorator), the kinds
- * between the piers follow it instead, from the bottom up (lying: from -X), each kind in one run,
- * that structure too.
+ * the spine has no room for starts the ribs.
  */
 
 export const norm = (a) => { let d = ((a % 360) + 360) % 360; if (d > 180) d -= 360; return d; };
@@ -88,11 +86,10 @@ export function inOrder(items, categoryOrder) {
  *   its origin, unturned (plan axes; default the origin)
  * @param {{ lying?: boolean, gap?: number, maxHeight?: number, maxRadius?: number }} [options]
  *   lying: the spine along X instead of upright; maxHeight: the station's greatest height;
- *   maxRadius: how far from the middle it may reach sideways; categoryOrder: the kinds' order along
- *   the spine
+ *   maxRadius: how far from the middle it may reach sideways
  * @returns {Map} poses by item key, as placeStationPattern's, around the spine's middle (0, 0, 0)
  */
-export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, maxRadius = 8000, categoryOrder = null } = {}) {
+export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, maxRadius = 8000 } = {}) {
   // A: along the spine; B: the horizontal ribs' axis; C: the other ribs' axis
   const [A, B, C] = lying ? ['x', 'z', 'y'] : ['y', 'x', 'z'];
   const room = lying ? 2 * maxRadius : maxHeight;
@@ -123,9 +120,7 @@ export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, 
   const defense = of('defense');
   const known = ['structure', 'defense', 'habitation', 'production', 'docks', 'storage'];
   const others = items.filter(it => !it.isPier && !mounts.has(it) && !known.includes(it.category)).sort(byMacro);
-  const blocks = categoryOrder ? inOrder([
-    ...surplus, ...items.filter(it => !it.isPier && !mounts.has(it) && it.category !== 'structure').sort(byMacro)
-  ], categoryOrder).map(k => k.list).reverse() : [
+  const blocks = [
     defense.filter((_, i) => i % 2 === 0), of('habitation'), of('production'), of('docks'),
     of('storage'), others, defense.filter((_, i) => i % 2 === 1)
   ];
@@ -184,7 +179,7 @@ export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, 
   // The room between two levels: bare spine beside a pier level whose lane is wider than it
   const between = (a, b, lane) => Math.max(gap, ...[a, b].filter(l => l.lane).map(l => lane - l.size / 2));
   const build = (depth, lane) => {
-    const levels = ends[0].map(pierLevel), struts = categoryOrder ? [] : [...surplus];
+    const levels = ends[0].map(pierLevel), struts = [...surplus];
     for (const block of blocks) {
       const queue = [...block];
       while (queue.length) levels.push(fillLevel(queue, depth, struts));
