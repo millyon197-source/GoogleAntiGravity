@@ -561,6 +561,16 @@ export function getDecoratorSteps() {
 }
 
 /**
+ * Whether the Layers card is above the pattern layout in the panel, so that the pattern follows its
+ * order. The layout is made at its last card (the Radial Pattern may have several).
+ */
+export function layersSteerPattern() {
+  const steps = getDecoratorSteps();
+  const layers = steps.findIndex(s => s.decoratorId === 'layers');
+  return layers !== -1 && steps.slice(layers + 1).some(s => isPatternDecorator(s.decoratorId));
+}
+
+/**
  * Move an actionable element's card up or down in progression, past the next card (all the layers
  * move together: they are one card).
  */
@@ -5146,6 +5156,12 @@ export function createUnifiedLayersCard(allLayers, activeIndex) {
     skipBadge.title = 'Skipped because Order of Layout is set to Blueprint';
     skipBadge.textContent = 'Skipped by Blueprint';
     titleGroup.appendChild(skipBadge);
+  } else if (activeActionableElements.some(e => isPatternDecorator(e.decoratorId)) && !layersSteerPattern()) {
+    const belowBadge = document.createElement('span');
+    belowBadge.className = 'badge-skipped-yellow';
+    belowBadge.title = 'Decorators are processed top to bottom: move Layers above the pattern for the pattern to follow this order';
+    belowBadge.textContent = 'Below the pattern: not used';
+    titleGroup.appendChild(belowBadge);
   }
 
   headerEl.appendChild(titleGroup);

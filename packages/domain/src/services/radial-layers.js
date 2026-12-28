@@ -1,7 +1,7 @@
 /**
  * The Radial Pattern in the Layers order: one kind of module per deck, the decks stacked round the
- * axis from the bottom up in the order given. Used when the Layers decorator is listed with the
- * Radial Pattern; without it the pattern keeps its own arrangement (station-pattern.js).
+ * axis from the bottom up in the order given. Used when the Layers decorator is above the
+ * Radial Pattern in the list; else the pattern keeps its own arrangement (station-pattern.js).
  *
  * The four elements shape the decks, with the blueprint's measured values (or the defaults):
  * spokes: modules in line on the pattern's spokes (else in plain rings); helix: each deck turned by

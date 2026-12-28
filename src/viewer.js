@@ -88,6 +88,7 @@ import {
   orientPierLanesOutward,
   getActiveActionableElements,
   getDecoratorSteps,
+  layersSteerPattern,
   renderDisplayPanel,
   isPatternDecorator
 } from './module-display-panel.js';
@@ -5876,8 +5877,9 @@ export class StationViewer {
   /**
    * The Actionable Decorators, processed in the order the panel shows them (getDecoratorSteps), each
    * on the result of the ones above it:
-   * - Layers: the order the kinds of module are placed in, for every placement in the list (a
-   *   pattern layout stacks them in it, the first at the bottom); on its own, category clusters.
+   * - Layers: the order the kinds of module are placed in. A pattern layout below it stacks them in
+   *   it, the first at the bottom; one above it keeps its own arrangement. An anchor uses it wherever
+   *   it is; on its own, category clusters.
    * - Alignment Anchor: places the modules in layers from that anchor; below a pattern layout, moves
    *   the station as it stands to the anchor (anchorStation).
    * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap): lays the station out in the middle
@@ -6195,8 +6197,8 @@ export class StationViewer {
     const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
     const bb = getPlotBoundingBox(plotConfig);
     const items = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
-    // With the Layers decorator listed, its order is the order the kinds are laid out in
-    const categoryOrder = getDecoratorSteps().some(s => s.decoratorId === 'layers') ? getLayerPlacementCategoryOrder() : null;
+    // With the Layers decorator above the pattern, its order is the order the kinds are laid out in
+    const categoryOrder = layersSteerPattern() ? getLayerPlacementCategoryOrder() : null;
     // (these set the modules' real boxes side by side; many models have theirs off their origin)
     if (categoryOrder || features.spineUpright || features.spineLying) for (const it of items) Object.assign(it, this.moduleBoxUnturned(it.key));
     const halfSpan = Math.min(bb.maxX - bb.minX, bb.maxZ - bb.minZ) / 2;

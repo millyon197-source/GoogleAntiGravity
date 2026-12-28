@@ -54,6 +54,16 @@ list(['alignment-anchor', A.center]); assert.strictEqual(run(), 'unturn place:al
 panel.setBlueprintModeActive(true, {}); assert.strictEqual(run(), '', 'Blueprint skips them all');
 console.log('  ✓ each decorator works on the result of the ones above it');
 
+// --- 2b. A pattern follows the Layers above it, not below ---
+list(['layers', 0], ['spinal-tap', 0]); assert.ok(panel.layersSteerPattern(), 'Layers above the pattern steers it');
+const layersCardId = panel.getActiveActionableElements()[0].id;
+panel.moveActionableElement(layersCardId, 1); assert.ok(!panel.layersSteerPattern(), 'moved below: no longer');
+panel.moveActionableElement(layersCardId, -1); assert.ok(panel.layersSteerPattern(), 'moved back above');
+list(['station-pattern', 0], ['layers', 0], ['station-pattern', 1]); assert.ok(panel.layersSteerPattern(), 'the Radial Pattern is laid out at its last card');
+list(['layers', 0]); assert.ok(!panel.layersSteerPattern());
+list(['spinal-tap', 0]); assert.ok(!panel.layersSteerPattern());
+console.log('  ✓ a pattern follows the Layers card above it only');
+
 // --- 3. Every change to the list processes it ---
 {
   list(['spinal-tap', 0], ['alignment-anchor', A.ground]);

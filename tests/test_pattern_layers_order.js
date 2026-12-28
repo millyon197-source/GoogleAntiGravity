@@ -1,5 +1,5 @@
 /**
- * With the Layers decorator listed, every pattern layout (Radial, Row, Spinal Tap) puts the kinds of
+ * With the Layers decorator above it, every pattern layout (Radial, Row, Spinal Tap) puts the kinds of
  * module one above the other in the Layers order, the first at the bottom.
  */
 import assert from 'node:assert';
