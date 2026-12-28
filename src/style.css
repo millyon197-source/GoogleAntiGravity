@@ -1478,9 +1478,10 @@ select:hover, select:focus {
 }
 
 /* Detail Inspection Widget */
+/* As tall as its contents (the sidebar scrolls when it is too short for all its panels) */
 .selection-card {
   min-height: 180px;
-  max-height: 310px;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
 }
@@ -1534,10 +1535,7 @@ select:hover, select:focus {
 }
 
 .details-scroll-body {
-  flex: 1;
-  overflow-y: auto;
-  min-height: 0;
-  padding-right: 4px;
+  flex: 0 0 auto;
 }
 
 .close-card-btn {
