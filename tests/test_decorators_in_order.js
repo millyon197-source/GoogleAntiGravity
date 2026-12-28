@@ -71,6 +71,18 @@ assert.deepStrictEqual(cards(), ['spinal-tap', 'layers(docks)']);
 add('layers', L.docks); assert.deepStrictEqual(cards(), ['spinal-tap', 'layers(docks)'], 'the same layer again: the card stays');
 add('layers', L.storage); assert.deepStrictEqual(cards(), ['spinal-tap', 'layers(docks,storage)'], 'another layer joins it there');
 list(['alignment-anchor', A.ground], ['layers', L.docks]); assert.deepStrictEqual(cards(), ['alignment-anchor', 'layers(docks)'], 'no pattern: at the end');
+// A Layers card with members stays on its side of the pattern, whichever pattern is picked next
+list(['spinal-tap', 0], ['layers', L.docks], ['alignment-anchor', A.ground]);
+panel.moveActionableElement(panel.getActiveActionableElements()[0].id, 1);
+for (const [id, k, now] of [['row-pattern', 0, ['row-pattern']], ['station-pattern', 0, ['station-pattern']], ['station-pattern', 1, ['station-pattern', 'station-pattern']], ['spinal-tap', 1, ['spinal-tap']]]) {
+  add(id, k);
+  assert.deepStrictEqual(cards(), [...now, 'layers(docks)', 'alignment-anchor'], `${id} ${k}: Layers stays below it`);
+}
+list(['layers', L.docks], ['alignment-anchor', A.ground], ['spinal-tap', 0]);
+for (const [id, k] of [['row-pattern', 0], ['station-pattern', 0], ['spinal-tap', 0]]) {
+  add(id, k);
+  assert.deepStrictEqual(cards(), ['layers(docks)', 'alignment-anchor', id], `${id}: Layers stays above it`);
+}
 console.log('  ✓ a pattern follows the Layers card above it only, where a new one goes');
 
 // --- 3. Every change to the list processes it ---

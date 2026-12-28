@@ -436,7 +436,8 @@ export function syncLayersToDisplayValues() {
  * deciding and resolving any conflicts with existing members.
  * For Layers additions, the order of addition establishes the order of evaluation. A new Layers card
  * goes above the pattern layout, if there is one, so that the pattern follows it; a layer added to a
- * card already there leaves the card where it is.
+ * card already there leaves the card where it is. So does a pattern: it goes in the place of the one it
+ * replaces, or next to the Radial Pattern's other cards, on the same side of the Layers card.
  */
 export function addActionableElement(decoratorId, elementIndex = 0, targetPosition = -1) {
   let decoratorObj = displayValues.find(v => v.id === decoratorId);
@@ -472,6 +473,7 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
   };
 
   const layersAt = activeActionableElements.findIndex(e => e.decoratorId === 'layers');
+  const patternAt = activeActionableElements.findIndex(e => isPatternDecorator(e.decoratorId));
 
   // Decide if there is any conflict with other members in the actionable list
   const conflictCheck = detectElementConflicts(candidate, activeActionableElements);
@@ -489,7 +491,10 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
 
   if (decoratorId === 'layers' && targetPosition < 0 && !activeActionableElements.some(e => e.decoratorId === 'layers')) {
     // (layersAt: the card's one layer was just replaced by this one)
-    targetPosition = layersAt !== -1 ? layersAt : activeActionableElements.findIndex(e => isPatternDecorator(e.decoratorId));
+    targetPosition = layersAt !== -1 ? layersAt : patternAt;
+  } else if (isPatternDecorator(decoratorId) && targetPosition < 0 && patternAt !== -1) {
+    const last = activeActionableElements.findLastIndex(e => isPatternDecorator(e.decoratorId));
+    targetPosition = last !== -1 ? last + 1 : patternAt;
   }
 
   // Add only this element to the Actionable Panel in the order clicked
