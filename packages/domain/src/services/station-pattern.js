@@ -355,8 +355,8 @@ export function describeStationPatterns(p) {
  *   its mount) put where the layout chose, not where the blueprint has it, so free to move to keep
  *   its docking corridors clear
  */
-export function placeStationPattern(items, patterns, features = {}, { gap = 50, maxHeight = 20000, maxRadius = 8000 } = {}) {
-  if (features.moduleLevels) return placeModuleLevels(items, { maxHeight, maxRadius });
+export function placeStationPattern(items, patterns, features = {}, { gap = 50, maxHeight = 20000, maxRadius = 8000, room = null } = {}) {
+  if (features.moduleLevels) return placeModuleLevels(items, { maxHeight, maxRadius, room });
   if (features.spineUpright || features.spineLying) return placeSpine(items, { lying: !!features.spineLying, gap, maxHeight, maxRadius });
   const P = patterns || clone(DEFAULT_STATION_PATTERN);
   if (features.linear || features.linearFresh) return placeLinearRows(items, P, { gap, maxRadius, fresh: !!features.linearFresh });

@@ -1492,20 +1492,21 @@ export class StationViewer {
   }
 
   /**
-   * Whether the layout in use fills the gaps between its levels with new crosses (Module Levels' "Add
-   * Missing Crosses"). Never in Blueprint mode.
+   * Whether the layout in use may add crosses: Module Levels, its separator where the station has no
+   * struct_arg_cross_01, and with "Add Missing Crosses" one in every open gap. Never in Blueprint mode.
    */
   wantsAddedCrosses() {
-    return !isBlueprintModeActive() && this.getStationPatternFeatures().fillCrosses;
+    return !isBlueprintModeActive() && this.getStationPatternFeatures().moduleLevels;
   }
 
-  /** The crosses Add Missing Crosses put in the station. */
+  /** The crosses Module Levels put in the station: its separator, if it added that, first. */
   addedCrosses() {
-    return (this.modulesGroup?.children || []).filter(m => m.userData?.addedCross);
+    const added = (this.modulesGroup?.children || []).filter(m => m.userData?.addedCross);
+    return [...added.filter(m => m.userData.separatorCross), ...added.filter(m => !m.userData.separatorCross)];
   }
 
   /**
-   * Takes the added crosses out of the station and its plan, all but the first `keep`. They are kept
+   * Takes the added crosses out of the station and its plan, all but the first `keep` (addedCrosses' order). They are kept
    * aside (spareCrosses) for the next time they are wanted.
    */
   removeAddedCrosses(keep = 0) {
@@ -1520,20 +1521,19 @@ export class StationViewer {
   }
 
   /**
-   * Adds `count` crosses to the station and its plan (of the station's own type; the Argon one when it
-   * has none), then processes the decorators again, which puts them in their gaps. One run at a time: what is
+   * Adds `count` crosses (struct_arg_cross_01) to the station and its plan, the first one as the layout's
+   * separator when asked, then processes the decorators again, which puts them in their gaps. One run at a time: what is
    * still missing after that is added by the run that processing starts. Dropped when another plan is
    * loaded meanwhile or the crosses are no longer wanted.
    */
-  async addCrosses(count) {
+  async addCrosses(count, { separator = false } = {}) {
     if (this.addingCrosses || !(count > 0)) return;
     this.addingCrosses = true;
     const plan = this.currentPlan, loadId = this.planLoadId;
     const stale = () => this.currentPlan !== plan || this.planLoadId !== loadId;
     const ready = [];
     try {
-      const own = plan.modules.find(m => !m.added && /^struct_[a-z]+_cross_01/i.test(m.macro));
-      const macro = own?.macro || 'struct_arg_cross_01_macro';
+      const macro = 'struct_arg_cross_01_macro';
       let next = Math.max(0, ...plan.modules.map(m => m.index || 0), ...(this.spareCrosses || []).map(m => m.userData.index)) + 1;
       while (ready.length < count) {
         const spare = this.spareCrosses?.shift();
@@ -1555,7 +1555,8 @@ export class StationViewer {
     }
     if (stale()) { for (const m of ready) this.discardUnplacedModuleGroup(m); return; }
     if (!this.wantsAddedCrosses()) { this.spareCrosses = [...ready, ...(this.spareCrosses || [])]; return; }
-    for (const m of ready) {
+    for (const [i, m] of ready.entries()) {
+      m.userData.separatorCross = separator && i === 0;
       this.modulesGroup.add(m);
       plan.modules.push({ index: m.userData.index, macro: m.userData.macro, connection: '', predecessor: null, added: true, position: { x: 0, y: 0, z: 0 }, rotation: { yaw: 0, pitch: 0, roll: 0 } });
     }
@@ -6283,6 +6284,7 @@ export class StationViewer {
       category: getModuleCategory(m.userData?.macro || '') || 'structure',
       isPier: isPierModule(m),
       added: !!m.userData?.addedCross,
+      separator: !!m.userData?.addedCross && !!m.userData.separatorCross,
       position: { x: op.x, y: op.y, z: -op.z },
       rotation: { yaw: or.yaw || 0, pitch: or.pitch || 0, roll: or.roll || 0 }
     };
@@ -6309,6 +6311,11 @@ export class StationViewer {
     const reach = Math.max(2000, halfSpan - 500);
     const categoryOrder = layersSteerPattern() ? getListedLayerCategories() : [];
     const { listed, rest: own } = splitByLayers(items, categoryOrder);
+    // Module Levels is built around a struct_arg_cross_01: with Structure in the Layers, the first of them is still its
+    if (features.moduleLevels && !own.some(it => /^struct_arg_cross_01/i.test(it.macro))) {
+      const at = listed.findIndex(it => /^struct_arg_cross_01/i.test(it.macro));
+      if (at !== -1 && own.length) own.push(...listed.splice(at, 1));
+    }
     let rest = [...own, ...added];
     // The kinds in the Layers first, on the plot's floor; the pattern has the room above them
     const room = { ...bb };
@@ -6319,13 +6326,16 @@ export class StationViewer {
     // (the spines and levels set the modules' real boxes side by side; many models have theirs off their origin)
     if (features.spineUpright || features.spineLying || features.moduleLevels) for (const it of rest) Object.assign(it, this.moduleBoxUnturned(it.key));
     // (added crosses with no gap to fill any more leave the station)
-    let missing = 0;
+    let missing = 0, needsSeparator = false;
     const lay = (f, within) => {
       const poses = own.length ? this.layStationPattern(rest, patterns, f, within, reach) : new Map();
+      needsSeparator = !!poses.info?.needsSeparator;
+      // (its own separator stays)
+      const separators = added.filter(it => it.separator), fill = added.filter(it => !it.separator);
       missing = features.fillCrosses ? poses.info?.missing || 0 : 0;
-      if (added.length > missing) {
-        this.removeAddedCrosses(missing);
-        added = added.slice(0, missing);
+      if (fill.length > missing) {
+        this.removeAddedCrosses(separators.length + missing);
+        added = [...separators, ...fill.slice(0, missing)];
         rest = [...own, ...added];
       }
       return poses;
@@ -6362,6 +6372,7 @@ export class StationViewer {
       }
     }
     if (listed.length) this.joinLayersAndPattern(listed.map(it => it.key), rest.map(it => it.key), bb);
+    if (poses.info?.separator) this.anchorOnSeparator(poses.info.separator, bb);
     // Piers the layout placed (not the blueprint's): each one whose docking corridors are blocked,
     // or that blocks another pier's, goes with its mount to the nearest spot where neither is so
     const ownPlace = new Set(listed.map(it => it.key));
@@ -6370,8 +6381,29 @@ export class StationViewer {
     this.stationPatternPiersMoved = this.clearLaidOutPierCorridors(piers.filter(free), bb);
     // (a pier on the pattern's own spoke stays on it: only up or down, off the Layers' block)
     if (listed.length) this.stationPatternPiersMoved += this.clearLaidOutPierCorridors(piers.filter(m => !free(m)), bb, { sideways: 0 });
-    if (missing > added.length) this.addCrosses(missing - added.length).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
+    // The crosses still to come: first the separator (the levels are then laid out around it), then the others
+    const toAdd = needsSeparator ? 1 : missing - added.filter(it => !it.separator).length;
+    if (toAdd > 0) this.addCrosses(toAdd, { separator: needsSeparator }).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
     return true;
+  }
+
+  /**
+   * Moves the whole station so that Module Levels' separator is where the blueprint has it, or at
+   * (0, 0, 0) when the layout added it; no further than the plot's walls let the station go.
+   */
+  anchorOnSeparator(separator, pb) {
+    const modules = this.modulesGroup.children, to = separator.userData?.originalPosition || { x: 0, y: 0, z: 0 };
+    const boxes = modules.map(m => this.getModuleWorldBoundingBox(m));
+    const move = {};
+    for (const [axis, lo, hi] of [['x', pb.minX, pb.maxX], ['y', pb.minY, pb.maxY], ['z', pb.minZ, pb.maxZ]]) {
+      const min = Math.min(...boxes.map(b => b.min[axis])), max = Math.max(...boxes.map(b => b.max[axis]));
+      // (a station bigger than the plot stays where it is)
+      move[axis] = max - min > hi - lo ? 0 : Math.max(lo - min, Math.min(hi - max, to[axis] - separator.position[axis]));
+    }
+    for (const m of modules) {
+      m.position.set(m.position.x + move.x, m.position.y + move.y, m.position.z + move.z);
+      m.updateMatrixWorld(true);
+    }
   }
 
   /**
@@ -6471,7 +6503,9 @@ export class StationViewer {
       gap: 50,
       // the whole station's height (placeStationPattern leaves room for what goes below the base)
       maxHeight: Math.max(2000, (bb.maxY - bb.minY) - 1000),
-      maxRadius
+      maxRadius,
+      // (the plot, in plan coordinates)
+      room: { x: [bb.minX, bb.maxX], y: [bb.minY, bb.maxY], z: [-bb.maxZ, -bb.minZ] }
     });
     let minY = Infinity, maxY = -Infinity;
     for (const it of items) {

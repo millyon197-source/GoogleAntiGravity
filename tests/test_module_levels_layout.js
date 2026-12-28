@@ -68,6 +68,39 @@ console.log('  ✓ one type per level, crosses between the levels, then within t
   assert.strictEqual(overlaps(B), 0);
   for (let i = 1; i < levels.length; i++) assert.ok(B.some(b => isCross(b.it) && Math.abs(b.lo.y - levels[i - 1].hi.y) < 0.5 && Math.abs(b.hi.y - levels[i].lo.y) < 0.5), 'a cross in every gap');
 }
+// --- The separator: the station's struct_arg_cross_01, between the levels it is between in the blueprint ---
+{
+  const at = (i, y) => mk(`prod_gen_${['water', 'spices', 'microchips', 'hullparts', 'graphene'][i]}_macro`, y, { x: 700, y: 400, z: 1500 });
+  const five = () => [0, 1, 2, 3, 4].map(i => at(i, i * 1000));
+  const between = (B, sep) => { const s = B.find(b => b.it === sep), on = (y, side) => B.find(b => b !== s && Math.abs(b[side].y - y) < 0.5 && Math.abs(b.m.x - s.m.x) < 400)?.it.macro; return [on(s.lo.y, 'hi'), on(s.hi.y, 'lo')]; };
+  const own = { ...cross(), position: { x: 0, y: 2400, z: 0 } }, other = { ...cross(), macro: 'struct_ter_cross_01_macro', index: 0 };
+  const items = [...five(), other, own], r = placeStationPattern(items, null, F, OPT);
+  assert.strictEqual(r.info.separator, own.key, 'the Argon cross, not another'); assert.strictEqual(r.info.needsSeparator, false);
+  assert.deepStrictEqual(between(boxes(items, r), own), ['prod_gen_microchips_macro', 'prod_gen_hullparts_macro']);
+  // None: a new one is asked for; at the origin it stands where the plot has room for the levels around it
+  const none = five();
+  assert.strictEqual(placeStationPattern(none, null, F, OPT).info.needsSeparator, true);
+  const added = { ...cross(), added: true, separator: true }, with1 = [...none, added];
+  const roomy = placeStationPattern(with1, null, F, { ...OPT, room: { x: [-9e3, 9e3], y: [-9e3, 9e3], z: [-9e3, 9e3] } });
+  assert.strictEqual(roomy.info.separator, added.key); assert.strictEqual(roomy.info.needsSeparator, false);
+  const low = placeStationPattern(with1, null, F, { ...OPT, room: { x: [-9e3, 9e3], y: [-700, 9e3], z: [-9e3, 9e3] } });
+  assert.deepStrictEqual(between(boxes(with1, low), added), ['prod_gen_water_macro', 'prod_gen_spices_macro'], 'little room below the origin: the lowest gap');
+  // Levels closer together than a cross: the separator's gap is a whole one
+  const tall = [...Array.from({ length: 90 }, (_, i) => mk(`prod_gen_type${String(i).padStart(2, '0')}_macro`, i * 1000, { x: 5000, y: 1000, z: 9000 })), { ...cross(), position: { x: 0, y: 7500, z: 0 } }];
+  const t = placeStationPattern(tall, null, F, OPT), T = boxes(tall, t);
+  assert.ok(t.info.gap < 400, 'the gaps are small'); assert.strictEqual(overlaps(T), 0);
+  assert.deepStrictEqual(between(T, tall[90]), ['prod_gen_type07_macro', 'prod_gen_type08_macro']);
+}
+// --- More than the plot holds: still a separator; an origin off the levels' middle: they get smaller for it ---
+{
+  const huge = [...Array.from({ length: 150 }, (_, i) => mk(`prod_gen_type${String(i).padStart(3, '0')}_macro`, i * 1000, { x: 5000, y: 1000, z: 9000 })), { ...cross(), position: { x: 0, y: 7500, z: 0 } }];
+  const h = placeStationPattern(huge, null, F, OPT), s = boxOf(huge[150], h.get(huge[150].key));
+  assert.ok(huge.slice(0, 150).some(it => Math.abs(boxOf(it, h.get(it.key)).hi.y - s.lo.y) < 0.5), 'the separator stands on a level');
+  // (four side by side, an even number: the axis is not in their middle)
+  const wide = [...Array.from({ length: 16 }, () => mk('prod_gen_water_macro', 0, { x: 1000, y: 400, z: 4400 })), mk('prod_gen_spices_macro', 1000, { x: 700, y: 400, z: 1500 }), { ...cross(), added: true, separator: true }];
+  const w = placeStationPattern(wide, null, F, { ...OPT, room: { x: [-9500, 9500], y: [-9500, 9500], z: [-9500, 9500] } }), W = boxes(wide, w), x = W.at(-1).m;
+  for (const k of ['x', 'z']) assert.ok(Math.max(...W.map(b => b.hi[k])) - x[k] <= 9500.5 && x[k] - Math.min(...W.map(b => b.lo[k])) <= 9500.5, 'the station fits with the separator at the origin');
+}
 // --- Thin modules side by side: a cross between them sticks out, and stays clear of those in the gaps ---
 {
   const thin = (m, y) => mk(m, y, { x: 300, y: 150, z: 300 });

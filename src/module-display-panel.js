@@ -122,7 +122,8 @@ export const DEFAULT_DISPLAY_VALUES = [
   },
   {
     // One type of module per level, in the blueprint's order from the bottom up, the levels and the
-    // modules in them a cross structure apart (module-levels.js; after the "Stack - Naked" blueprint)
+    // modules in them a cross structure apart, around the station's struct_arg_cross_01, or a new one at
+    // the origin (module-levels.js; after the "Stack - Naked" blueprint)
     id: 'module-levels',
     name: 'Module Levels',
     checkboxes: [
