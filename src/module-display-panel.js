@@ -119,6 +119,15 @@ export const DEFAULT_DISPLAY_VALUES = [
       { id: 'spine-upright', name: 'Upright Spine', isDefault: false, checked: false, behaviorKey: 'spine-upright' },
       { id: 'spine-lying', name: 'Lying Spine', isDefault: false, checked: false, behaviorKey: 'spine-lying' }
     ]
+  },
+  {
+    // One type of module per level, in the blueprint's order from the bottom up, the levels and the
+    // modules in them a cross structure apart (module-levels.js; after the "Stack - Naked" blueprint)
+    id: 'module-levels',
+    name: 'Module Levels',
+    checkboxes: [
+      { id: 'levels-cross', name: 'Cross Separated', isDefault: false, checked: false, behaviorKey: 'levels-cross' }
+    ]
   }
 ];
 
@@ -128,8 +137,8 @@ const isCustomSpinalTap = (id, name) => String(id || '').startsWith('val-custom-
 /** Decorators the palette once had: dropped from saved configurations and saved pipelines. */
 export const REMOVED_DECORATORS = Object.freeze(['layout-mode', 'spacing-offset', 'module-scope']);
 
-/** The decorators whose elements are station layouts: Radial Pattern, Row Pattern and Spinal Tap. */
-export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern', 'spinal-tap']);
+/** The decorators whose elements are station layouts: Radial Pattern, Row Pattern, Spinal Tap and Module Levels. */
+export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern', 'spinal-tap', 'module-levels']);
 export const isPatternDecorator = (decoratorId) => PATTERN_DECORATORS.includes(decoratorId);
 
 /** Which detected pattern (describeStationPatterns' key) a Radial or Row Pattern element stands for. */
@@ -145,10 +154,11 @@ export function stationPatternKeyOf(elementIdOrKey) {
 
 /**
  * Which layout a pattern decorator's element belongs to: 'radial' (the four that combine), 'linear'
- * (Linear Rows), 'fresh' (Fresh Rows), 'spine-upright' or 'spine-lying' (Spinal Tap). Elements of different layouts replace each other.
+ * (Linear Rows), 'fresh' (Fresh Rows), 'spine-upright' or 'spine-lying' (Spinal Tap), 'levels' (Module Levels). Elements of different layouts replace each other.
  */
 export function stationPatternLayoutOf(elementIdOrKey) {
   const k = String(elementIdOrKey || '').toLowerCase();
+  if (k.includes('levels')) return 'levels';
   if (k.includes('spine')) return k.includes('lying') ? 'spine-lying' : 'spine-upright';
   if (k.includes('fresh')) return 'fresh';
   if (k.includes('linear')) return 'linear';
@@ -515,7 +525,7 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
   // Sync checkbox state so internal examination reflects the selection
   examineFiveCheckboxes(decoratorId, elementIndex, true);
 
-  // Picking a layout (a Radial Pattern, Row Pattern or Spinal Tap element) switches Blueprint off, which lays it out
+  // Picking a layout (a Radial Pattern, Row Pattern, Spinal Tap or Module Levels element) switches Blueprint off, which lays it out
   const leavesBlueprint = isPatternDecorator(decoratorId) && isBlueprintModeActive();
   if (leavesBlueprint) {
     setBlueprintModeActive(false, activeViewerInstance);

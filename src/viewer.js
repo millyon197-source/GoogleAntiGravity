@@ -5885,7 +5885,7 @@ export class StationViewer {
    *   category clusters.
    * - Alignment Anchor: places the modules in layers from that anchor; below a pattern layout, moves
    *   the station as it stands to the anchor (anchorStation).
-   * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap): lays the station out in the middle
+   * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap, Module Levels): lays the station out in the middle
    *   of the plot, replacing whatever placement is above it.
    * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode.
    */
@@ -5975,6 +5975,7 @@ export class StationViewer {
       case 'station-pattern':
       case 'row-pattern':
       case 'spinal-tap':
+      case 'module-levels':
         this.applyLayoutBehavior('pattern', 'Station Pattern');
         break;
       default:
@@ -6132,9 +6133,10 @@ export class StationViewer {
       linear: keys.some(k => k.includes('linear') && !k.includes('fresh')),
       linearFresh: keys.some(k => k.includes('fresh')),
       spineUpright: keys.some(k => k.includes('spine-upright')),
-      spineLying: keys.some(k => k.includes('spine-lying'))
+      spineLying: keys.some(k => k.includes('spine-lying')),
+      moduleLevels: keys.some(k => k.includes('levels-cross'))
     };
-    f.any = f.spokes || f.helix || f.symmetry || f.ring || f.linear || f.linearFresh || f.spineUpright || f.spineLying;
+    f.any = f.spokes || f.helix || f.symmetry || f.ring || f.linear || f.linearFresh || f.spineUpright || f.spineLying || f.moduleLevels;
     return f;
   }
 
@@ -6211,8 +6213,8 @@ export class StationViewer {
       room.minY = Math.min(bb.maxY - 1000, this.layLayersBlock(listed, categoryOrder, bb, reach) + 100);
       room.centerY = (room.minY + room.maxY) / 2;
     }
-    // (the spines set the modules' real boxes side by side; many models have theirs off their origin)
-    if (features.spineUpright || features.spineLying) for (const it of rest) Object.assign(it, this.moduleBoxUnturned(it.key));
+    // (the spines and levels set the modules' real boxes side by side; many models have theirs off their origin)
+    if (features.spineUpright || features.spineLying || features.moduleLevels) for (const it of rest) Object.assign(it, this.moduleBoxUnturned(it.key));
     let poses = rest.length ? this.layStationPattern(rest, patterns, features, room, reach) : new Map();
     // Too tall for the room left: again, that much lower (the blueprint's own rows, which would be
     // kept as they are: as fresh rows)
@@ -6405,7 +6407,7 @@ export class StationViewer {
   }
 
   /**
-   * One layout of the station: 'pattern' (the pipeline's Radial Pattern, Row Pattern or Spinal Tap elements),
+   * One layout of the station: 'pattern' (the pipeline's Radial Pattern, Row Pattern, Spinal Tap or Module Levels elements),
    * 'blueprint' (every module back in its blueprint pose, and no layout kept), or, with neither,
    * the modules clustered by category around the plot's middle, in the Layers order.
    */
