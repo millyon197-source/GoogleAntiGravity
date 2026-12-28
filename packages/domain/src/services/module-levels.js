@@ -5,8 +5,9 @@
  * The cross structures (struct_*_cross_01; the Argon one is a 400 m cube) are the separators: every two levels are one
  * cross apart, and so are the modules side by side within a level. The station's own crosses stand in
  * those gaps, first those between the levels (up the tower's axis, touching both), then those within
- * the levels; the layout adds none, so gaps without one stay open. Crosses left over make levels
- * of their own at the bottom.
+ * the levels. Gaps without one stay open; `info.missing` tells how many of those between the levels do,
+ * and crosses added for them (items with `added`) go there, changing nothing else. Crosses left over make
+ * levels of their own at the bottom.
  *
  * What is too tall for one tower goes on in the next, beside it, a cross apart. A station with no room for
  * that has its modules closer together, side by side first. Piers stand past the towers at two sides, pointing
@@ -22,12 +23,15 @@ const GAPS = [[1, 1], [0.5, 1], [0.25, 1], [0.125, 1], [0.125, 0.5], [0.125, 0.1
  * @param {Array<object>} items as placeSpine's (size and centre: the module's real box, unturned)
  * @param {{ maxHeight?: number, maxRadius?: number }} [options]
  * @returns {Map} poses by item key, as placeStationPattern's. Its `info`: { levels, towers, gap,
- *   separators: { used, gaps } } (gaps: between levels; used: how many of those hold a cross)
+ *   separators: { used, gaps }, missing } (gaps: between levels; used: how many of those hold one of the
+ *   station's own crosses; missing: how many more would fill them, 0 where the gaps are too small for one).
+ *   Added crosses beyond those missing get no pose
  */
 export function placeModuleLevels(items, { maxHeight = 19000, maxRadius = 9500 } = {}) {
   const piers = items.filter(it => it.isPier);
   const mountOf = mountsOf(piers, items), mounts = new Set(mountOf.values());
-  const crosses = items.filter(it => isSeparator(it) && !mounts.has(it));
+  const added = items.filter(it => it.added);
+  const crosses = items.filter(it => isSeparator(it) && !it.added && !mounts.has(it));
   // (how wide and how tall the biggest one is)
   const cross = crosses.length ? Math.max(...crosses.flatMap(it => [it.size.x, it.size.z])) : 400;
   const crossTall = crosses.length ? Math.max(...crosses.map(it => it.size.y)) : 400;
@@ -40,7 +44,7 @@ export function placeModuleLevels(items, { maxHeight = 19000, maxRadius = 9500 }
     return [...byMacro].map(([macro, of]) => ({ macro, list: of.sort(byIndex), y: of.reduce((t, it) => t + it.position.y, 0) / of.length }))
       .sort((a, b) => a.y - b.y || (a.macro < b.macro ? -1 : 1));
   };
-  const kinds = kindsOf(items.filter(it => !it.isPier && !mounts.has(it) && !crosses.includes(it)));
+  const kinds = kindsOf(items.filter(it => !it.isPier && !mounts.has(it) && !it.added && !crosses.includes(it)));
   const sides = piers.map((it, i) => {
     const sign = i % 2 ? -1 : 1, parts = pierWithMount(it, mountOf.get(it), longAlong(it, sign * 90));
     const lo = (k) => Math.min(...parts.map(q => q.box[k] - q.e[k] / 2)), hi = (k) => Math.max(...parts.map(q => q.box[k] + q.e[k] / 2));
@@ -135,6 +139,10 @@ export function placeModuleLevels(items, { maxHeight = 19000, maxRadius = 9500 }
   const free = crosses.slice(0, crosses.length - plan.spare);
   free.forEach((it, i) => put(it, plan.places[i].x, plan.places[i].y, plan.places[i].z));
 
+  // The added ones in the gaps between the levels that are left
+  const open = plan.between.slice(free.length);
+  added.slice(0, open.length).forEach((it, i) => put(it, open[i].x, open[i].y, open[i].z));
+
   // The piers of each side next to each other, each at the height its type has in the order
   const top = Math.max(0, ...plan.towers.map(t => t.h));
   const heightOf = (it) => {
@@ -152,6 +160,7 @@ export function placeModuleLevels(items, { maxHeight = 19000, maxRadius = 9500 }
   }
   out.info = {
     levels: plan.towers.reduce((t, w) => t + w.levels.length, 0), towers: plan.towers.length, gap: plan.v, sideGap: plan.g,
+    missing: open.length,
     separators: { used: Math.min(free.length, plan.between.length), gaps: plan.towers.reduce((t, w) => t + w.levels.length - 1, 0) }
   };
   return out;

@@ -1346,42 +1346,20 @@ export class StationViewer {
         isDae = true;
       }
 
-      // Position coordinates (convert standard X4 coordinates if needed)
-      moduleGroup.position.set(mod.position.x, mod.position.y, -mod.position.z);
-
-      // Rotations are in degrees: yaw (Y), pitch (X), roll (Z)
-      // Apply unified rotation transformation corresponding to X4's rotation sequence
-      moduleGroup.rotation.copy(computeModuleGroupRotation(mod.rotation?.yaw, mod.rotation?.pitch, mod.rotation?.roll));
-
-      // Save references in mesh userData
-      moduleGroup.userData.index = mod.index;
-      moduleGroup.userData.macro = mod.macro;
-      moduleGroup.userData.connection = mod.connection;
+      this.poseModuleGroup(moduleGroup, mod);
       moduleGroup.userData.originalPosition = new THREE.Vector3(mod.position.x, mod.position.y, -mod.position.z);
       moduleGroup.userData.originalRotation = {
         yaw: mod.rotation.yaw,
         pitch: mod.rotation.pitch,
         roll: mod.rotation.roll
       };
-      const initialSizeArr = getInitialModuleSize(mod.macro);
-      moduleGroup.userData.initialBounds = getInitialModuleBounds(mod.macro);
-      moduleGroup.userData.initialSize = new THREE.Vector3(initialSizeArr[0], initialSizeArr[1], initialSizeArr[2]);
 
       // Honor the size of the component and do not place module outside current plot size (only if not in Blueprint mode)
       if (!isBlueprintModeActive()) {
         clampModulePositionToPlot(moduleGroup.position, moduleGroup.userData.initialSize, plotConfig);
       }
 
-      // Share identical materials with the modules already placed, then set shadows: effects and small
-      // parts cast none (castsShadow), every mesh receives them
-      shareModuleMaterials(moduleGroup, this.sharedMaterialRegistry);
-      moduleGroup.traverse(child => {
-        if (child.isMesh) {
-          child.castShadow = castsShadow(child);
-          child.receiveShadow = true;
-          child.userData.moduleIndex = mod.index; // For raycasting target identification
-        }
-      });
+      this.dressModuleGroup(moduleGroup, mod);
 
       // Compile the module's shaders in parallel before any frame draws it (precompileShaders). Every
       // program is built for the current light count, so the lights modules bring (forcefields,
@@ -1478,6 +1456,119 @@ export class StationViewer {
     this.updatePlotBoxViolations();
     // The Layout panel may be open: its pattern labels tell what this blueprint has
     renderDisplayPanel();
+  }
+
+  /** Puts a new module's group where the plan has it, with what the viewer needs to know of it. */
+  poseModuleGroup(moduleGroup, mod) {
+    // Position coordinates (convert standard X4 coordinates if needed)
+    moduleGroup.position.set(mod.position.x, mod.position.y, -mod.position.z);
+
+    // Rotations are in degrees: yaw (Y), pitch (X), roll (Z)
+    // Apply unified rotation transformation corresponding to X4's rotation sequence
+    moduleGroup.rotation.copy(computeModuleGroupRotation(mod.rotation?.yaw, mod.rotation?.pitch, mod.rotation?.roll));
+
+    // Save references in mesh userData
+    moduleGroup.userData.index = mod.index;
+    moduleGroup.userData.macro = mod.macro;
+    moduleGroup.userData.connection = mod.connection;
+    const initialSizeArr = getInitialModuleSize(mod.macro);
+    moduleGroup.userData.initialBounds = getInitialModuleBounds(mod.macro);
+    moduleGroup.userData.initialSize = new THREE.Vector3(initialSizeArr[0], initialSizeArr[1], initialSizeArr[2]);
+  }
+
+  /**
+   * Shares a new module's identical materials with the modules already placed, then sets shadows:
+   * effects and small parts cast none (castsShadow), every mesh receives them.
+   */
+  dressModuleGroup(moduleGroup, mod) {
+    shareModuleMaterials(moduleGroup, this.sharedMaterialRegistry);
+    moduleGroup.traverse(child => {
+      if (child.isMesh) {
+        child.castShadow = castsShadow(child);
+        child.receiveShadow = true;
+        child.userData.moduleIndex = mod.index; // For raycasting target identification
+      }
+    });
+  }
+
+  /**
+   * Whether the layout in use fills the gaps between its levels with new crosses (Module Levels' "Add
+   * Missing Crosses"). Never in Blueprint mode.
+   */
+  wantsAddedCrosses() {
+    return !isBlueprintModeActive() && this.getStationPatternFeatures().fillCrosses;
+  }
+
+  /** The crosses Add Missing Crosses put in the station. */
+  addedCrosses() {
+    return (this.modulesGroup?.children || []).filter(m => m.userData?.addedCross);
+  }
+
+  /**
+   * Takes the added crosses out of the station and its plan, all but the first `keep`. They are kept
+   * aside (spareCrosses) for the next time they are wanted.
+   */
+  removeAddedCrosses(keep = 0) {
+    const out = this.addedCrosses().slice(keep);
+    if (!out.length) return;
+    if (out.some(m => m.userData.index === this.selectedModuleIndex || this.selectedModules?.includes(m))) this.deselect();
+    const gone = new Set(out.map(m => m.userData.index));
+    for (const m of out) this.modulesGroup.remove(m);
+    this.spareCrosses = [...out, ...(this.spareCrosses || [])];
+    if (this.currentPlan?.modules) this.currentPlan.modules = this.currentPlan.modules.filter(m => !gone.has(m.index));
+    this.onPlanModulesChanged?.({ added: 0, removed: out.length });
+  }
+
+  /**
+   * Adds `count` crosses to the station and its plan (of the station's own type; the Argon one when it
+   * has none), then processes the decorators again, which puts them in their gaps. One run at a time: what is
+   * still missing after that is added by the run that processing starts. Dropped when another plan is
+   * loaded meanwhile or the crosses are no longer wanted.
+   */
+  async addCrosses(count) {
+    if (this.addingCrosses || !(count > 0)) return;
+    this.addingCrosses = true;
+    const plan = this.currentPlan, loadId = this.planLoadId;
+    const stale = () => this.currentPlan !== plan || this.planLoadId !== loadId;
+    const ready = [];
+    try {
+      const own = plan.modules.find(m => !m.added && /^struct_[a-z]+_cross_01/i.test(m.macro));
+      const macro = own?.macro || 'struct_arg_cross_01_macro';
+      let next = Math.max(0, ...plan.modules.map(m => m.index || 0), ...(this.spareCrosses || []).map(m => m.userData.index)) + 1;
+      while (ready.length < count) {
+        const spare = this.spareCrosses?.shift();
+        if (spare) { ready.push(spare); continue; }
+        const mod = { index: next++, macro, connection: '', predecessor: null, position: { x: 0, y: 0, z: 0 }, rotation: { yaw: 0, pitch: 0, roll: 0 } };
+        const group = await this.loadModuleMesh(mod) || createProceduralModule(macro, THREE);
+        this.poseModuleGroup(group, mod);
+        group.userData.addedCross = true;
+        this.dressModuleGroup(group, mod);
+        // (no lights: another number of them would have every shader compiled again)
+        group.traverse(child => { if (child.isLight) { child.visible = false; child.userData.offToLimitLights = true; } });
+        await this.precompileShaders(group);
+        if (stale()) { this.discardUnplacedModuleGroup(group); break; }
+        this.buildModuleSnapPoints(group, macro);
+        ready.push(group);
+      }
+    } finally {
+      this.addingCrosses = false;
+    }
+    if (stale()) { for (const m of ready) this.discardUnplacedModuleGroup(m); return; }
+    if (!this.wantsAddedCrosses()) { this.spareCrosses = [...ready, ...(this.spareCrosses || [])]; return; }
+    for (const m of ready) {
+      this.modulesGroup.add(m);
+      plan.modules.push({ index: m.userData.index, macro: m.userData.macro, connection: '', predecessor: null, added: true, position: { x: 0, y: 0, z: 0 }, rotation: { yaw: 0, pitch: 0, roll: 0 } });
+    }
+    if (this.isColorized) this.setColorized(true);
+    if (this.wireframeMode) this.toggleWireframe(true);
+    this.setBuildProgress(this.currentBuildProgressPercentage);
+    this.processDecorators();
+    for (const m of this.addedCrosses()) {
+      const mod = plan.modules.find(q => q.index === m.userData.index);
+      if (mod) mod.position = { x: Math.round(m.position.x), y: Math.round(m.position.y), z: Math.round(-m.position.z) };
+    }
+    this.onPlanModulesChanged?.({ added: ready.length, removed: 0 });
+    this.renderScene();
   }
 
   /**
@@ -1848,6 +1939,10 @@ export class StationViewer {
     this.clearFilterHighlights();
     // The modules Module Component mode hid are going with the plan
     this.componentsIsolation = null;
+    // The crosses the layout added are not the plan's (it may be loaded again)
+    if (this.currentPlan?.modules?.some(m => m.added)) this.currentPlan.modules = this.currentPlan.modules.filter(m => !m.added);
+    for (const m of this.spareCrosses || []) disposeModuleGeometry(m);
+    this.spareCrosses = [];
 
     // Remove all modules
     while (this.modulesGroup.children.length > 0) {
@@ -5890,6 +5985,7 @@ export class StationViewer {
    * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode.
    */
   processDecorators(steps = getDecoratorSteps()) {
+    if (!this.wantsAddedCrosses()) this.removeAddedCrosses();
     if (isBlueprintModeActive() || !this.modulesGroup || this.modulesGroup.children.length === 0) return;
     let placing = null, anchor = null, moveTo = null;
     for (const step of steps) {
@@ -6134,7 +6230,8 @@ export class StationViewer {
       linearFresh: keys.some(k => k.includes('fresh')),
       spineUpright: keys.some(k => k.includes('spine-upright')),
       spineLying: keys.some(k => k.includes('spine-lying')),
-      moduleLevels: keys.some(k => k.includes('levels-cross'))
+      moduleLevels: keys.some(k => k.includes('levels-')),
+      fillCrosses: keys.some(k => k.includes('levels-fill'))
     };
     f.any = f.spokes || f.helix || f.symmetry || f.ring || f.linear || f.linearFresh || f.spineUpright || f.spineLying || f.moduleLevels;
     return f;
@@ -6147,7 +6244,8 @@ export class StationViewer {
    * @returns {object|null}
    */
   getStationPatterns() {
-    const mods = this.modulesGroup?.children || [];
+    // (without the crosses a layout added)
+    const mods = (this.modulesGroup?.children || []).filter(m => !m.userData?.addedCross);
     if (mods.length === 0) return null;
     if (this._stationPatterns && this._stationPatterns.plan === this.currentPlan && this._stationPatterns.count === mods.length) return this._stationPatterns.value;
     const value = detectStationPatterns(mods.map(m => this.stationPatternItem(m)));
@@ -6184,6 +6282,7 @@ export class StationViewer {
       macro: m.userData?.macro || '',
       category: getModuleCategory(m.userData?.macro || '') || 'structure',
       isPier: isPierModule(m),
+      added: !!m.userData?.addedCross,
       position: { x: op.x, y: op.y, z: -op.z },
       rotation: { yaw: or.yaw || 0, pitch: or.pitch || 0, roll: or.roll || 0 }
     };
@@ -6202,11 +6301,15 @@ export class StationViewer {
     const patterns = this.getStationPatterns();
     const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
     const bb = getPlotBoundingBox(plotConfig);
-    const items = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
+    const all = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
+    // (added crosses are the pattern's, also with Structure in the Layers)
+    const items = all.filter(it => !it.added);
+    let added = all.filter(it => it.added);
     const halfSpan = Math.min(bb.maxX - bb.minX, bb.maxZ - bb.minZ) / 2;
     const reach = Math.max(2000, halfSpan - 500);
     const categoryOrder = layersSteerPattern() ? getListedLayerCategories() : [];
-    const { listed, rest } = splitByLayers(items, categoryOrder);
+    const { listed, rest: own } = splitByLayers(items, categoryOrder);
+    let rest = [...own, ...added];
     // The kinds in the Layers first, on the plot's floor; the pattern has the room above them
     const room = { ...bb };
     if (listed.length) {
@@ -6215,7 +6318,19 @@ export class StationViewer {
     }
     // (the spines and levels set the modules' real boxes side by side; many models have theirs off their origin)
     if (features.spineUpright || features.spineLying || features.moduleLevels) for (const it of rest) Object.assign(it, this.moduleBoxUnturned(it.key));
-    let poses = rest.length ? this.layStationPattern(rest, patterns, features, room, reach) : new Map();
+    // (added crosses with no gap to fill any more leave the station)
+    let missing = 0;
+    const lay = (f, within) => {
+      const poses = own.length ? this.layStationPattern(rest, patterns, f, within, reach) : new Map();
+      missing = features.fillCrosses ? poses.info?.missing || 0 : 0;
+      if (added.length > missing) {
+        this.removeAddedCrosses(missing);
+        added = added.slice(0, missing);
+        rest = [...own, ...added];
+      }
+      return poses;
+    };
+    let poses = lay(features, room);
     // Too tall for the room left: again, that much lower (the blueprint's own rows, which would be
     // kept as they are: as fresh rows)
     for (let k = 0, lower = { ...room }; k < 5 && listed.length && rest.length; k++) {
@@ -6223,7 +6338,7 @@ export class StationViewer {
       const excess = max - min - (room.maxY - room.minY);
       if (excess <= 0) break;
       lower = { ...lower, maxY: lower.maxY - Math.max(excess, 500) };
-      poses = this.layStationPattern(rest, patterns, { ...features, linearFresh: features.linear || features.linearFresh }, lower, reach);
+      poses = lay({ ...features, linearFresh: features.linear || features.linearFresh }, lower);
     }
     // What a big plan still pushes past the plot (the pattern needs more room than the plot has)
     // comes back just inside the edge, then off whatever it lands on (moveModulesClear: the nearest
@@ -6255,6 +6370,7 @@ export class StationViewer {
     this.stationPatternPiersMoved = this.clearLaidOutPierCorridors(piers.filter(free), bb);
     // (a pier on the pattern's own spoke stays on it: only up or down, off the Layers' block)
     if (listed.length) this.stationPatternPiersMoved += this.clearLaidOutPierCorridors(piers.filter(m => !free(m)), bb, { sideways: 0 });
+    if (missing > added.length) this.addCrosses(missing - added.length).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
     return true;
   }
 
@@ -6412,6 +6528,7 @@ export class StationViewer {
    * the modules clustered by category around the plot's middle, in the Layers order.
    */
   placeLayout(key, name) {
+    if (key !== 'pattern' || !this.wantsAddedCrosses()) this.removeAddedCrosses();
     const modules = this.modulesGroup.children;
     if (modules.length === 0) return;
 

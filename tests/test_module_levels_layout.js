@@ -56,6 +56,18 @@ console.log('  ✓ one type per level, crosses between the levels, then within t
   assert.ok(bottom.length > 1 && bottom.every(b => isCross(b.it)), 'the crosses left over at the bottom');
   assert.strictEqual(r.info.separators.used, r.info.separators.gaps, 'every gap has its cross');
 }
+// --- Crosses added for the missing ones: in the open gaps, and nothing else moves ---
+{
+  const items = [...[0, 1, 2, 3].map(i => mk(`prod_gen_${['water', 'spices', 'microchips', 'hullparts'][i]}_macro`, i * 1000, { x: 700, y: 400, z: 1500 })), cross()];
+  const before = placeStationPattern(items, null, F, OPT);
+  assert.strictEqual(before.info.missing, 2, 'three gaps, one cross');
+  const extra = [0, 1, 2].map(() => ({ ...cross(), added: true })), all = [...items, ...extra], r = placeStationPattern(all, null, F, OPT);
+  for (const it of items) assert.deepStrictEqual(r.get(it.key), before.get(it.key));
+  assert.strictEqual(r.info.missing, 2); assert.strictEqual(r.has(extra[2].key), false, 'one too many: no place');
+  const B = boxes(all.slice(0, -1), r), levels = B.filter(b => !isCross(b.it)).sort((a, b) => a.m.y - b.m.y);
+  assert.strictEqual(overlaps(B), 0);
+  for (let i = 1; i < levels.length; i++) assert.ok(B.some(b => isCross(b.it) && Math.abs(b.lo.y - levels[i - 1].hi.y) < 0.5 && Math.abs(b.hi.y - levels[i].lo.y) < 0.5), 'a cross in every gap');
+}
 // --- Thin modules side by side: a cross between them sticks out, and stays clear of those in the gaps ---
 {
   const thin = (m, y) => mk(m, y, { x: 300, y: 150, z: 300 });
@@ -101,5 +113,8 @@ for (const list of [[], [cross()], [cross(), cross(), cross()], [mk('pier_arg_ha
 const row = DEFAULT_DISPLAY_VALUES.find(v => v.id === 'module-levels');
 assert.strictEqual(row?.name, 'Module Levels');
 assert.ok(isPatternDecorator('module-levels'));
+assert.deepStrictEqual(row.checkboxes.map(c => c.name), ['Cross Separated', 'Add Missing Crosses']);
+assert.ok(row.checkboxes.every(c => !c.checked), 'adding crosses is a choice');
+assert.strictEqual(stationPatternLayoutOf('levels-fill'), stationPatternLayoutOf('levels-cross'), 'the two go together');
 assert.strictEqual(stationPatternLayoutOf('levels-cross'), 'levels', 'a layout of its own: it replaces the other patterns');
 console.log('[SUCCESS] Module Levels');

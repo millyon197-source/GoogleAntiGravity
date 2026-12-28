@@ -112,6 +112,7 @@ function initApp() {
   });
   compositionRoot.setViewer(viewer);
   window.viewer = viewer;
+  viewer.onPlanModulesChanged = refreshAfterPlanModulesChanged;
 
   // The X4 game assets are not distributed with the app; explain if they are missing, and draw
   // placeholders without trying to download models in that case
@@ -357,6 +358,19 @@ function updatePlanMetadata(plan) {
   const planIdEl = document.getElementById('plan-id');
   planIdEl.textContent = fullId.length > 8 ? '...' + fullId.slice(-8) : fullId;
   planIdEl.title = fullId;
+}
+
+/** A layout added crosses to the station, or took them out: the panels that list or count its modules follow. */
+function refreshAfterPlanModulesChanged({ added, removed }) {
+  if (!currentPlan || viewer.currentPlan !== currentPlan || viewer.planLoading) return;
+  if (selectedIndex !== null && !currentPlan.modules.some(m => m.index === selectedIndex)) selectModule(null, false);
+  calculateAndRenderStats(currentPlan);
+  renderVisibilityControls(currentPlan);
+  renderModuleList(currentPlan.modules, document.getElementById('module-search')?.value || '');
+  recalculateMeasurements();
+  resetAnimator();
+  const n = added || removed;
+  showNotification(`${added ? 'Added' : 'Removed'} ${n} cross structure${n === 1 ? '' : 's'} ${added ? 'between the levels' : 'the layout had added'}`, 'info');
 }
 
 function updateStationStats() {

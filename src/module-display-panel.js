@@ -126,7 +126,9 @@ export const DEFAULT_DISPLAY_VALUES = [
     id: 'module-levels',
     name: 'Module Levels',
     checkboxes: [
-      { id: 'levels-cross', name: 'Cross Separated', isDefault: false, checked: false, behaviorKey: 'levels-cross' }
+      { id: 'levels-cross', name: 'Cross Separated', isDefault: false, checked: false, behaviorKey: 'levels-cross' },
+      // (the same layout, and a new cross in every gap between levels that has none; they go with it)
+      { id: 'levels-fill', name: 'Add Missing Crosses', isDefault: false, checked: false, behaviorKey: 'levels-fill' }
     ]
   }
 ];
