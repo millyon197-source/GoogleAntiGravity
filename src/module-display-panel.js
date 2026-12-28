@@ -213,12 +213,26 @@ export function loadActionableElements() {
         }
         sanitized.push(item);
       }
-      return sanitized;
+      return groupLayers(sanitized);
     }
   } catch (e) {
     console.warn('[DisplayPanel] Error reading actionable elements:', e);
   }
   return [];
+}
+
+/**
+ * The list with its layers together at the first one's place (they are one card in the panel), the
+ * docks always first of them, whatever order they were added or dragged in: every placement that
+ * goes by the Layers order starts with the docks.
+ */
+function groupLayers(list) {
+  const isLayer = (e) => e.decoratorId === 'layers';
+  const isDocks = (e) => /^docks?$/i.test(e.category || '');
+  const at = list.findIndex(isLayer);
+  if (at === -1) return list;
+  const layers = list.filter(isLayer);
+  return [...list.slice(0, at), ...layers.filter(isDocks), ...layers.filter(e => !isDocks(e)), ...list.slice(at).filter(e => !isLayer(e))];
 }
 
 /**
@@ -286,8 +300,7 @@ export function isDecoratorInPipeline(decoratorId) {
  * 1. Duplicate: The same element is already present.
  * 2. Mutual Exclusivity: Order of Layout and Alignment Anchor
  *    only permit one active element at a time; candidate conflicts with and replaces previous member.
- * 3. Layer Slot Exclusivity: A layer element for the same slot number (e.g. Layer 1) conflicts
- *    with an existing element in that slot.
+ * 3. Layers: a layer of a category already present replaces it.
  * 4. One layout at a time: the radial patterns, Linear Rows and Fresh Rows replace each other.
  * 5. Blueprint Exclusivity: Blueprint in Order of Layout conflicts with the pattern layouts.
  */
@@ -296,8 +309,10 @@ export function detectElementConflicts(candidate, existingElements = activeActio
   let reason = '';
 
   for (const existing of existingElements) {
-    // 1. Same exact element already present
-    if (existing.decoratorId === candidate.decoratorId && existing.elementId === candidate.elementId) {
+    // 1. Same exact element already present (layers go by category, below: their element ids are the
+    // palette's slots, which are renumbered whenever a layer is added)
+    const byCategory = candidate.decoratorId === 'layers' && candidate.category && existing.category;
+    if (!byCategory && existing.decoratorId === candidate.decoratorId && existing.elementId === candidate.elementId) {
       conflicts.push(existing);
       reason = `"${candidate.elementName}" is already present in the Actionable Panel.`;
       break;
@@ -356,16 +371,7 @@ export function detectElementConflicts(candidate, existingElements = activeActio
  * The order of addition and placement establishes the order of evaluation.
  */
 export function refreshLayerNumbers() {
-  // The layers are one card in the panel, at the first one's place: keep them together there
-  const firstLayer = activeActionableElements.findIndex(e => e.decoratorId === 'layers');
-  if (firstLayer !== -1) {
-    const isLayer = (e) => e.decoratorId === 'layers';
-    activeActionableElements = [
-      ...activeActionableElements.slice(0, firstLayer),
-      ...activeActionableElements.filter(isLayer),
-      ...activeActionableElements.slice(firstLayer).filter(e => !isLayer(e))
-    ];
-  }
+  activeActionableElements = groupLayers(activeActionableElements);
   let count = 0;
   activeActionableElements.forEach(item => {
     if (item.decoratorId === 'layers') {

@@ -165,7 +165,7 @@ assert.strictEqual(initialEvalOrder[2], 'production');
 console.log('✓ Initial order of addition established order of evaluation: docks -> storage -> production');
 
 // 7. Hand placement re-ordering within the Layers actionable list
-// Reorder: Move Production (elemProd3) to the very top (index 1 in active list)
+// Reorder: Move Production (elemProd3) to the very top: it goes next after the docks, which stay first
 const activeItemsBefore = getActiveActionableElements();
 const prodIdx = activeItemsBefore.findIndex(e => e.id === elemProd3.id);
 assert.ok(prodIdx !== -1);
@@ -174,18 +174,18 @@ reorderActionableElement(elemProd3.id, targetPlacementIdx);
 
 // After placement re-ordering, layer numbers and evaluation order update dynamically:
 const reorderedEvalOrder = getLayerPlacementCategoryOrder();
-assert.strictEqual(reorderedEvalOrder[0], 'production', 'Production placed first in evaluation');
-assert.strictEqual(reorderedEvalOrder[1], 'docks', 'Docks shifted to second in evaluation');
+assert.strictEqual(reorderedEvalOrder[0], 'docks', 'Docks always first in evaluation');
+assert.strictEqual(reorderedEvalOrder[1], 'production', 'Production placed next');
 assert.strictEqual(reorderedEvalOrder[2], 'storage', 'Storage shifted to third in evaluation');
 
 const updatedElements = getActiveActionableElements();
 const updatedProd = updatedElements.find(e => e.id === elemProd3.id);
 const updatedDocks = updatedElements.find(e => e.id === elemDocks1.id);
 const updatedStorage = updatedElements.find(e => e.id === elemStorage2.id);
-assert.strictEqual(updatedProd.layerNumber, 1);
-assert.strictEqual(updatedProd.elementName, 'Production-1');
-assert.strictEqual(updatedDocks.layerNumber, 2);
-assert.strictEqual(updatedDocks.elementName, 'Docks-2');
+assert.strictEqual(updatedProd.layerNumber, 2);
+assert.strictEqual(updatedProd.elementName, 'Production-2');
+assert.strictEqual(updatedDocks.layerNumber, 1);
+assert.strictEqual(updatedDocks.elementName, 'Docks-1');
 assert.strictEqual(updatedStorage.layerNumber, 3);
 assert.strictEqual(updatedStorage.elementName, 'Storage-3');
 console.log('✓ Hand placement re-ordering successfully re-indexed layer numbers and established new evaluation order');
@@ -194,22 +194,36 @@ console.log('✓ Hand placement re-ordering successfully re-indexed layer number
 // Drag Storage-3 and release it at position 0 (top):
 reorderLayerPosition(updatedStorage.id, 0);
 const storageTopEval = getLayerPlacementCategoryOrder();
-assert.strictEqual(storageTopEval[0], 'storage', 'Storage dragged and released at top');
-assert.strictEqual(storageTopEval[1], 'production', 'Production shifted to second');
-assert.strictEqual(storageTopEval[2], 'docks', 'Docks shifted to third');
+assert.strictEqual(storageTopEval[0], 'docks', 'Docks still first');
+assert.strictEqual(storageTopEval[1], 'storage', 'Storage dragged and released at top: next after the docks');
+assert.strictEqual(storageTopEval[2], 'production', 'Production shifted to third');
 
 const storageTopElems = getActiveActionableElements();
-assert.strictEqual(storageTopElems.find(e => e.id === updatedStorage.id).elementName, 'Storage-1');
-assert.strictEqual(storageTopElems.find(e => e.id === updatedProd.id).elementName, 'Production-2');
-assert.strictEqual(storageTopElems.find(e => e.id === updatedDocks.id).elementName, 'Docks-3');
+assert.strictEqual(storageTopElems.find(e => e.id === updatedStorage.id).elementName, 'Storage-2');
+assert.strictEqual(storageTopElems.find(e => e.id === updatedProd.id).elementName, 'Production-3');
+assert.strictEqual(storageTopElems.find(e => e.id === updatedDocks.id).elementName, 'Docks-1');
 console.log('✓ Dragging and releasing any layer position successfully reordered the Layers within the unified heading');
 
 // 8. Remove actionable element and ensure remaining layers re-index
 removeActionableElement(updatedStorage.id);
 assert.ok(!getActiveActionableElements().some(e => e.id === updatedStorage.id));
 const afterRemovalOrder = getLayerPlacementCategoryOrder();
-assert.strictEqual(afterRemovalOrder[0], 'production');
-assert.strictEqual(afterRemovalOrder[1], 'docks');
+assert.strictEqual(afterRemovalOrder[0], 'docks');
+assert.strictEqual(afterRemovalOrder[1], 'production');
+
+// 8b. Docks added after other layers goes first; a list saved with it further down loads with it first
+clearActionableElements();
+// (the palette lists the active layers first, then the others)
+const layerAt = (cat) => { const on = getActiveActionableElements().filter(e => e.decoratorId === 'layers').map(e => e.category); return [...on, ...LAYER_CATEGORIES.map(c => c.toLowerCase()).filter(c => !on.includes(c))].indexOf(cat); };
+addActionableElement('layers', layerAt('production'));
+addActionableElement('layers', layerAt('storage'));
+assert.deepStrictEqual(getLayerPlacementCategoryOrder().slice(0, 2), ['production', 'storage'], 'without Docks, as added');
+addActionableElement('layers', layerAt('docks'));
+assert.deepStrictEqual(getLayerPlacementCategoryOrder().slice(0, 3), ['docks', 'production', 'storage'], 'Docks first, the others in their order');
+const savedKey = 'x4_actionable_decorator_elements';
+const saved = JSON.parse(localStorage.getItem(savedKey));
+localStorage.setItem(savedKey, JSON.stringify([...saved.slice(1), saved[0]]));
+assert.strictEqual(loadActionableElements()[0].category, 'docks', 'a saved list loads with Docks first');
 console.log('✓ Successfully removed actionable element and refreshed layer sequence');
 
 // 9. Clear actionable panel
