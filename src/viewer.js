@@ -855,6 +855,7 @@ export class StationViewer {
       // ... and any module outside the plot turns red
       this.updateOutsidePlotFeedback();
     }
+    if (this.orientationHelper) this.placeOrientationHelper();
     if (this.composer && this.bloomEnabled !== false) {
       this.composer.render();
     } else if (this.renderer && typeof this.renderer.render === 'function' && this.scene && this.camera) {
@@ -1113,124 +1114,62 @@ export class StationViewer {
       this.createGridLayer(gridSize, 100, 0x2E4070, 0.45, 0.00, 1, centerX, gridY, centerZ);
     }
 
-    if (this.orientationHelper) {
-      this.scene.remove(this.orientationHelper);
-      this.orientationHelper.traverse(child => {
-        if (child.geometry) child.geometry.dispose();
-        if (child.material) {
-          if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
-          else child.material.dispose();
-        }
-      });
-      this.orientationHelper = null;
-    }
-
     // BB for Grid removed: Plot size BB is the only BB used for module placement.
     this.plotBounds = null;
+  }
 
-    // 4. Doubled 3-Axis 3D Orientation Helper just outside the Front-Right Bounding Box Corner
-    // Doubled scale (min 1000m, max 3600m)
-    const maxBoundDim = Math.max(sizeX, sizeZ, sizeY);
-    const arrowLen = Math.min(3600, Math.max(1000, maxBoundDim * 0.30));
-
-    const cornerX = centerX + sizeX / 2 + arrowLen * 0.40;
-    const cornerZ = centerZ + sizeZ / 2 + arrowLen * 0.40;
-    const cornerY = gridY + 15;
-
-    this.orientationHelper = new THREE.Group();
-    this.orientationHelper.position.set(cornerX, cornerY, cornerZ);
-
-    const setupArrowMat = (arrow) => {
-      if (arrow.line && arrow.line.material) {
-        arrow.line.material.depthWrite = false;
-        arrow.line.material.transparent = true;
-      }
-      if (arrow.cone && arrow.cone.material) {
-        arrow.cone.material.depthWrite = false;
-        arrow.cone.material.transparent = true;
-      }
-      arrow.renderOrder = 6;
-    };
-
-    // 1) Forward Direction Arrow (+Z) - Bold Cyan
-    const fwdDir = new THREE.Vector3(0, 0, 1);
-    const fwdArrow = new THREE.ArrowHelper(
-      fwdDir,
-      new THREE.Vector3(0, 0, 0),
-      arrowLen,
-      0x00F5FF,
-      arrowLen * 0.30,
-      arrowLen * 0.15
-    );
-    setupArrowMat(fwdArrow);
-    this.orientationHelper.add(fwdArrow);
-
-    const fwdLabel = this.createDirectionLabelSprite('+Z (FORWARD)', '#00F5FF');
-    fwdLabel.position.set(0, arrowLen * 0.30, arrowLen * 1.20);
-    fwdLabel.scale.set(arrowLen * 1.0, arrowLen * 0.35, 1);
-    fwdLabel.renderOrder = 7;
-    this.orientationHelper.add(fwdLabel);
-
-    // 2) Right Direction Arrow (+X) - Vibrant Amber/Orange
-    const rightDir = new THREE.Vector3(1, 0, 0);
-    const rightArrow = new THREE.ArrowHelper(
-      rightDir,
-      new THREE.Vector3(0, 0, 0),
-      arrowLen,
-      0xFF9F1C,
-      arrowLen * 0.30,
-      arrowLen * 0.15
-    );
-    setupArrowMat(rightArrow);
-    this.orientationHelper.add(rightArrow);
-
-    const rightLabel = this.createDirectionLabelSprite('+X (RIGHT)', '#FF9F1C');
-    rightLabel.position.set(arrowLen * 1.20, arrowLen * 0.30, 0);
-    rightLabel.scale.set(arrowLen * 1.0, arrowLen * 0.35, 1);
-    rightLabel.renderOrder = 7;
-    this.orientationHelper.add(rightLabel);
-
-    // 3) Up Direction Arrow (+Y) - Emerald Green
-    const upDir = new THREE.Vector3(0, 1, 0);
-    const upArrow = new THREE.ArrowHelper(
-      upDir,
-      new THREE.Vector3(0, 0, 0),
-      arrowLen,
-      0x00FF88,
-      arrowLen * 0.30,
-      arrowLen * 0.15
-    );
-    setupArrowMat(upArrow);
-    this.orientationHelper.add(upArrow);
-
-    const upLabel = this.createDirectionLabelSprite('+Y (UP)', '#00FF88');
-    upLabel.position.set(0, arrowLen * 1.20, 0);
-    upLabel.scale.set(arrowLen * 1.0, arrowLen * 0.35, 1);
-    upLabel.renderOrder = 7;
-    this.orientationHelper.add(upLabel);
-
-    // Ground Anchor Ring & Center Node
-    const ringGeo = new THREE.RingGeometry(arrowLen * 0.12, arrowLen * 0.20, 32);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x00F5FF,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false
+  /**
+   * The Axes: an arrow and a label per axis, in screen pixels. placeOrientationHelper pins them to the
+   * lower left of the 3D view, so they show whatever the camera looks at and however large the plot.
+   */
+  createOrientationHelper() {
+    const group = new THREE.Group();
+    const ARROW = 62, LABEL_WIDTH = 116;
+    // In front of the station
+    const onTop = (obj, order) => obj.traverse(child => {
+      child.renderOrder = order;
+      child.frustumCulled = false;
+      if (child.material) Object.assign(child.material, { depthTest: false, depthWrite: false, transparent: true });
     });
-    const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-    ringMesh.rotation.x = Math.PI / 2;
-    ringMesh.renderOrder = 6;
-    this.orientationHelper.add(ringMesh);
+    for (const [dir, text, color] of [
+      [[0, 0, 1], '+Z (FORWARD)', '#00F5FF'],
+      [[1, 0, 0], '+X (RIGHT)', '#FF9F1C'],
+      [[0, 1, 0], '+Y (UP)', '#00FF88']
+    ]) {
+      const d = new THREE.Vector3(...dir);
+      const arrow = new THREE.ArrowHelper(d, new THREE.Vector3(), ARROW, color, ARROW * 0.3, ARROW * 0.17);
+      onTop(arrow, 1000);
+      group.add(arrow);
+      const label = this.createDirectionLabelSprite(text, color);
+      label.position.copy(d).multiplyScalar(ARROW * 1.35);
+      label.scale.set(LABEL_WIDTH, LABEL_WIDTH / 4, 1);
+      onTop(label, 1001);
+      group.add(label);
+    }
+    const node = new THREE.Mesh(new THREE.SphereGeometry(5, 16, 16), new THREE.MeshBasicMaterial({ color: 0xFFFFFF }));
+    onTop(node, 1000);
+    group.add(node);
+    return group;
+  }
 
-    const nodeGeo = new THREE.SphereGeometry(arrowLen * 0.09, 16, 16);
-    const nodeMat = new THREE.MeshBasicMaterial({ color: 0xFFFFFF, transparent: true, opacity: 0.95, depthWrite: false });
-    const nodeMesh = new THREE.Mesh(nodeGeo, nodeMat);
-    nodeMesh.renderOrder = 6;
-    this.orientationHelper.add(nodeMesh);
-
-    this.orientationHelper.visible = this.showGrid && this.showOrientation;
-    this.scene.add(this.orientationHelper);
+  /** Pins the Axes to the lower left of the 3D view (above the build animator) before a frame is drawn. */
+  placeOrientationHelper() {
+    const helper = this.orientationHelper, camera = this.camera;
+    if (!helper || !helper.visible || !camera) return;
+    const canvas = this.renderer?.domElement;
+    const width = canvas?.clientWidth || 1, height = canvas?.clientHeight || 1;
+    const x = Math.min(170, width / 2), y = Math.min(200, height / 2); // px from the left and the bottom
+    camera.updateMatrixWorld();
+    const distance = camera.near * 1000;
+    const perPx = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / (camera.zoom * height);
+    const local = new THREE.Vector3((x - width / 2) * perPx, (y - height / 2) * perPx, -distance);
+    const towards = local.clone().normalize();
+    helper.position.copy(local).applyMatrix4(camera.matrixWorld);
+    helper.scale.setScalar(perPx);
+    // Turned as if it stood in the middle of the view, where perspective does not slant it
+    const q = camera.getWorldQuaternion(new THREE.Quaternion());
+    const slant = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), towards);
+    helper.quaternion.copy(q).multiply(slant).multiply(q.clone().invert());
   }
 
   createDirectionLabelSprite(text, colorStr) {
@@ -3974,14 +3913,16 @@ export class StationViewer {
       this.gridLayers.forEach(grid => { grid.visible = enabled; });
     }
     if (this.plotBounds) this.plotBounds.visible = enabled;
-    if (this.orientationHelper) this.orientationHelper.visible = enabled && this.showOrientation;
   }
 
   toggleOrientation(enabled) {
     this.showOrientation = enabled;
-    if (this.orientationHelper) {
-      this.orientationHelper.visible = enabled && this.showGrid;
+    if (enabled && !this.orientationHelper) {
+      this.orientationHelper = this.createOrientationHelper();
+      this.scene.add(this.orientationHelper);
     }
+    if (this.orientationHelper) this.orientationHelper.visible = enabled;
+    this.renderScene();
   }
 
   toggleDimensions(enabled) {
