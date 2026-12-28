@@ -18,7 +18,7 @@ export { loadBinaryModel } from './models/binary-model-loader.js';
 export { loadColladaModel } from './models/collada-model-loader.js';
 export { loadCachedScene, loadSceneCacheManifest, SceneCacheDecoder } from './models/scene-cache.js';
 export { applyTexturesToMeshGroup } from './materials/mesh-group-materials.js';
-export { shareModuleMaterials, ownModuleMaterials, castsShadow, isSharedMaterial } from './materials/material-sharing.js';
+export { shareModuleMaterials, castsShadow } from './materials/material-sharing.js';
 export { loadPartUvAnimations, applyUvTrack, sampleTrack, parseComponentUvAnimations } from './materials/uv-animations.js';
 export { parseAni, sampleChannel, choosePartAnimation, sampleSegments, createPartAnimator, aniUrlsForFolder, loadModuleAniClips } from './models/ani-animations.js';
 export { loadModuleMesh, attachChildParts, disposeModuleGeometry, releaseUnusedTemplates, applyArrowMasks, applyArrowReveal } from './models/module-mesh-loader.js';

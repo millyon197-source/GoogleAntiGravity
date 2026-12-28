@@ -1424,22 +1424,6 @@ function selectModule(index, focusCamera = false) {
       }
     }
 
-    // Sync Effects Pill Sliders (Bloom Strength & HDR Emissive Intensity)
-    const slBloom = document.getElementById('slider-bloom-strength');
-    const valBloom = document.getElementById('val-bloom-strength');
-    if (slBloom && valBloom && viewer.getBloomStrength) {
-      const bVal = viewer.getBloomStrength();
-      slBloom.value = bVal;
-      valBloom.textContent = Number(bVal).toFixed(2);
-    }
-    const slEmissive = document.getElementById('slider-emissive-intensity');
-    const valEmissive = document.getElementById('val-emissive-intensity');
-    if (slEmissive && valEmissive && viewer.getEmissiveIntensity) {
-      const eVal = viewer.getEmissiveIntensity();
-      slEmissive.value = eVal;
-      valEmissive.textContent = Number(eVal).toFixed(2);
-    }
-
     // Populate the module's asset component dropdown (checkbox per .dae in its asset folder)
     renderModuleComponentsDropdown(index);
 
@@ -1759,47 +1743,6 @@ function setupEventListeners() {
       saveCheckboxState('toggle-blueprint', e.target.checked);
       setBlueprintModeActive(e.target.checked, viewer);
       showNotification(`Blueprint Layout: ${e.target.checked ? 'ENABLED' : 'DISABLED'}`, 'info');
-    });
-  }
-
-  // Selected Module Details: Effects Pill Sliders (Bloom Strength & HDR Emissive Intensity)
-  const sliderBloomStrength = document.getElementById('slider-bloom-strength');
-  const valBloomStrength = document.getElementById('val-bloom-strength');
-  const sliderEmissiveIntensity = document.getElementById('slider-emissive-intensity');
-  const valEmissiveIntensity = document.getElementById('val-emissive-intensity');
-
-  // Load saved preferences if available
-  let savedBloomStrength = parseFloat(localStorage.getItem('x4_bloom_strength'));
-  if (isNaN(savedBloomStrength) || savedBloomStrength === 1.25) {
-    savedBloomStrength = 0.35;
-  }
-  const savedEmissiveIntensity = parseFloat(localStorage.getItem('x4_emissive_intensity')) || 2.2;
-
-  if (sliderBloomStrength && valBloomStrength) {
-    sliderBloomStrength.value = savedBloomStrength;
-    valBloomStrength.textContent = Number(savedBloomStrength).toFixed(2);
-    viewer.setBloomParams({ strength: savedBloomStrength });
-
-    sliderBloomStrength.addEventListener('input', (e) => {
-      const val = parseFloat(e.target.value);
-      valBloomStrength.textContent = val.toFixed(2);
-      viewer.setBloomParams({ strength: val });
-      localStorage.setItem('x4_bloom_strength', val);
-      viewer.renderScene();
-    });
-  }
-
-  if (sliderEmissiveIntensity && valEmissiveIntensity) {
-    sliderEmissiveIntensity.value = savedEmissiveIntensity;
-    valEmissiveIntensity.textContent = Number(savedEmissiveIntensity).toFixed(2);
-    viewer.setEmissiveIntensity(savedEmissiveIntensity);
-
-    sliderEmissiveIntensity.addEventListener('input', (e) => {
-      const val = parseFloat(e.target.value);
-      valEmissiveIntensity.textContent = val.toFixed(2);
-      viewer.setEmissiveIntensity(val, selectedIndex);
-      localStorage.setItem('x4_emissive_intensity', val);
-      viewer.renderScene();
     });
   }
 

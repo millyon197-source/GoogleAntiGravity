@@ -16,7 +16,6 @@ import {
   disposeModuleGeometry,
   releaseUnusedTemplates,
   shareModuleMaterials,
-  ownModuleMaterials,
   castsShadow,
   applyTexturesToMeshGroup,
   getRaceGlowColor,
@@ -785,57 +784,6 @@ export class StationViewer {
     if (this.bloomPass) {
       this.bloomPass.enabled = this.bloomEnabled;
     }
-  }
-
-  setBloomParams({ strength, radius, threshold } = {}) {
-    if (strength !== undefined) {
-      this.bloomStrength = strength;
-      if (this.bloomPass) this.bloomPass.strength = strength;
-    }
-    if (radius !== undefined) {
-      this.bloomRadius = radius;
-      if (this.bloomPass) this.bloomPass.radius = radius;
-    }
-    if (threshold !== undefined) {
-      this.bloomThreshold = threshold;
-      if (this.bloomPass) this.bloomPass.threshold = threshold;
-    }
-  }
-
-  getBloomStrength() {
-    return this.bloomPass ? this.bloomPass.strength : (this.bloomStrength ?? 0.35);
-  }
-
-  getEmissiveIntensity() {
-    return this.glowingEmissiveIntensity ?? 2.2;
-  }
-
-  setEmissiveIntensity(intensity, moduleIndex = null) {
-    this.glowingEmissiveIntensity = Math.max(0, parseFloat(intensity) || 0);
-    const target = (moduleIndex !== null && this.modulesGroup)
-      ? this.modulesGroup.children.find(m => m.userData.index === moduleIndex)
-      : this.modulesGroup;
-
-    if (target) {
-      // Materials are shared between modules: a single module's glow changes its own copies
-      if (moduleIndex !== null) ownModuleMaterials(target);
-      target.traverse(child => {
-        if (child.isMesh && child.material) {
-          const mats = Array.isArray(child.material) ? child.material : [child.material];
-          mats.forEach(mat => {
-            if (mat.emissiveMap || (mat.emissive && (mat.emissive.r > 0 || mat.emissive.g > 0 || mat.emissive.b > 0))) {
-              const mult = mat.blending === THREE.AdditiveBlending ? 1.5 : 1.0;
-              mat.emissiveIntensity = this.glowingEmissiveIntensity * mult;
-              mat.needsUpdate = true;
-            }
-          });
-        }
-        if (child.isLight && child.name === 'fx_point_light') {
-          child.intensity = (this.glowingEmissiveIntensity / 2.2) * 1.8;
-        }
-      });
-    }
-    this.renderScene();
   }
 
   renderScene() {

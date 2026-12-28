@@ -41,7 +41,6 @@ const mockViewer = {
   scene: new THREE.Scene(),
   camera: new THREE.PerspectiveCamera(),
   setBloomEnabled: StationViewer.prototype.setBloomEnabled,
-  setBloomParams: StationViewer.prototype.setBloomParams,
   renderScene: StationViewer.prototype.renderScene
 };
 
@@ -54,13 +53,6 @@ mockViewer.setBloomEnabled(true);
 assert.strictEqual(mockViewer.bloomEnabled, true, 'Expected bloomEnabled true');
 assert.strictEqual(mockViewer.bloomPass.enabled, true, 'Expected bloomPass.enabled true');
 console.log('  ✓ [PASS] setBloomEnabled toggles bloom pass state');
-
-// Test setBloomParams
-mockViewer.setBloomParams({ strength: 1.5, radius: 0.6, threshold: 0.85 });
-assert.strictEqual(mockViewer.bloomPass.strength, 1.5, 'Expected updated strength 1.5');
-assert.strictEqual(mockViewer.bloomPass.radius, 0.6, 'Expected updated radius 0.6');
-assert.strictEqual(mockViewer.bloomPass.threshold, 0.85, 'Expected updated threshold 0.85');
-console.log('  ✓ [PASS] setBloomParams configures blur filter properties');
 
 // Test renderScene with bloom enabled
 mockViewer.composer.rendered = false;

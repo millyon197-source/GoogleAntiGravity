@@ -1,6 +1,5 @@
 /**
- * Identical materials are shared across a plan, effects and small parts cast no shadows, and a single
- * module's glow change still affects only that module (it gets its own copies first).
+ * Identical materials are shared across a plan; effects and small parts cast no shadows.
  */
 import assert from 'node:assert';
 import { JSDOM } from 'jsdom';
@@ -14,7 +13,7 @@ if (typeof globalThis.localStorage === 'undefined') {
   globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {} };
 }
 const THREE = await import('three');
-const { materialShareKey, shareModuleMaterials, ownModuleMaterials, castsShadow, isSharedMaterial } = await import('../packages/adapter-three/src/materials/material-sharing.js');
+const { materialShareKey, shareModuleMaterials, castsShadow } = await import('../packages/adapter-three/src/materials/material-sharing.js');
 const { StationViewer } = await import('../src/viewer.js');
 
 console.log('[*] Testing material sharing and shadow casting...');
@@ -51,7 +50,7 @@ const box = (size = 100) => new THREE.BoxGeometry(size, size, size);
   console.log('  ✓ materials share a key only when everything that affects drawing is identical');
 }
 
-// 2. Sharing across modules, and copies for a single module
+// 2. Sharing across modules
 const moduleOf = (index) => {
   const root = new THREE.Group(); root.userData.index = index;
   const a = new THREE.Mesh(box(), hull()); a.name = 'hull';
@@ -70,18 +69,7 @@ const moduleOf = (index) => {
   assert.strictEqual(m1.children[1].material[0], hullA, 'arrays of materials are shared element by element');
   assert.notStrictEqual(m1.children[1].material[1], hullA, 'a different material stays different');
   assert.notStrictEqual(m1.children[2].material, m2.children[2].material, 'the scanline sign keeps its own material');
-  assert.ok(isSharedMaterial(hullA));
-
-  // a single module gets its own copies before a change
-  assert.strictEqual(ownModuleMaterials(m1), 2, 'one copy per shared material');
-  const own = m1.children[0].material;
-  assert.notStrictEqual(own, hullA);
-  assert.strictEqual(m1.children[1].material[0], own, "the module's meshes share its copy");
-  assert.strictEqual(own.onBeforeCompile, hullA.onBeforeCompile, 'the copy keeps the shader hook');
-  assert.strictEqual(own.map, hullA.map);
-  assert.strictEqual(ownModuleMaterials(m1), 0, 'already owned: no further copies');
-  assert.strictEqual(m2.children[0].material, hullA, 'other modules keep the shared material');
-  console.log('  ✓ identical materials shared across modules; a module can take its own copies');
+  console.log('  ✓ identical materials shared across modules');
 }
 
 // 3. Shadow casting
@@ -98,21 +86,8 @@ const moduleOf = (index) => {
   console.log('  ✓ effects and parts under 15 m cast no shadows');
 }
 
-// 4. Viewer: per-module glow changes only that module; a plan load shares materials and sets shadows
+// 4. Viewer: a plan load shares materials and sets shadows
 {
-  const v = Object.create(StationViewer.prototype);
-  v.modulesGroup = new THREE.Group();
-  const registry = new Map();
-  const a = moduleOf(1), b = moduleOf(2);
-  shareModuleMaterials(a, registry); shareModuleMaterials(b, registry);
-  v.modulesGroup.add(a, b);
-  v.setEmissiveIntensity(4, 2);
-  assert.strictEqual(b.children[0].material.emissiveIntensity, 4, 'selected module glows brighter');
-  assert.strictEqual(a.children[0].material.emissiveIntensity, 1, 'the other module is unchanged');
-  v.setEmissiveIntensity(3);
-  assert.ok(a.children[0].material.emissiveIntensity === 3 && b.children[0].material.emissiveIntensity === 3, 'the global setting reaches every module');
-  console.log("  ✓ a single module's glow change leaves the other modules alone");
-
   const w = Object.create(StationViewer.prototype);
   w.scene = new THREE.Scene(); w.camera = new THREE.PerspectiveCamera();
   w.modulesGroup = new THREE.Group(); w.scene.add(w.modulesGroup);

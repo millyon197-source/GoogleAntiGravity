@@ -25,13 +25,6 @@ const TEXTURE_KEYS = [
   'lightMap', 'envMap', 'displacementMap', 'specularMap'
 ];
 
-const sharedMaterials = new WeakSet();
-
-/** Whether a material is shared between meshes (possibly of different modules). */
-export function isSharedMaterial(material) {
-  return sharedMaterials.has(material);
-}
-
 const ownHook = (material, name) => {
   const own = Object.prototype.hasOwnProperty.call(material, name) ? material[name] : null;
   return typeof own === 'function' ? own.toString() : '';
@@ -72,7 +65,6 @@ export function shareModuleMaterials(root, registry) {
     const existing = registry.get(key);
     if (!existing) {
       registry.set(key, material);
-      sharedMaterials.add(material);
       return material;
     }
     if (existing !== material) replaced++;
@@ -83,32 +75,6 @@ export function shareModuleMaterials(root, registry) {
     o.material = Array.isArray(o.material) ? o.material.map(m => share(m, o)) : share(o.material, o);
   });
   return replaced;
-}
-
-/**
- * Gives every mesh in `root` its own copies of shared materials (one copy per original, shared within
- * `root`), so a change to this module's materials leaves other modules alone.
- * @param {THREE.Object3D} root
- * @returns {number} How many copies were made
- */
-export function ownModuleMaterials(root) {
-  const copies = new Map();
-  const own = (material) => {
-    if (!sharedMaterials.has(material)) return material;
-    if (!copies.has(material)) {
-      const copy = material.clone();
-      for (const name of ['onBeforeCompile', 'customProgramCacheKey']) {
-        if (Object.prototype.hasOwnProperty.call(material, name)) copy[name] = material[name];
-      }
-      copies.set(material, copy);
-    }
-    return copies.get(material);
-  };
-  root.traverse(o => {
-    if (!o.isMesh || !o.material) return;
-    o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material);
-  });
-  return copies.size;
 }
 
 const tmpScale = new THREE.Vector3();

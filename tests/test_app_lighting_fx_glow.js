@@ -77,19 +77,4 @@ assert.ok(pointLight.intensity > 1.0, `PointLight intensity should be active (go
 
 console.log('  ✓ [PASS] fx_glow invisible to renders and localized PointLight attached');
 
-// 4. Test setEmissiveIntensity dynamically adjusts both AdditiveBlending material and PointLight
-viewer.modulesGroup = new THREE.Group();
-viewer.modulesGroup.add(mockGroup);
-viewer.renderScene = () => {}; // mock renderScene
-
-viewer.setEmissiveIntensity(4.4); // double intensity
-assert.strictEqual(viewer.glowingEmissiveIntensity, 4.4);
-assert.strictEqual(mat.emissiveIntensity, 4.4 * 1.5, 'Additive blending material should scale by 1.5x');
-assert.strictEqual(pointLight.intensity, (4.4 / 2.2) * 1.8, 'PointLight intensity should scale proportionally');
-
-viewer.setEmissiveIntensity(0.0); // turn off
-assert.strictEqual(mat.emissiveIntensity, 0);
-assert.strictEqual(pointLight.intensity, 0);
-
-console.log('  ✓ [PASS] Dynamic emissive and point light scaling verified');
 console.log('\n[SUCCESS] All app lighting tests for fx_glow and lightcones passed cleanly!');
