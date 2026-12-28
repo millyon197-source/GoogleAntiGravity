@@ -7,10 +7,12 @@
  * piers, half the defense, habitats, production, dock areas, storage, the rest, the other defense,
  * piers. The piers are at the spine's two ends, pointing outward, in pairs on opposite sides, with bare
  * spine beside them where there is room for it: that keeps their docking lanes clear. Structure that
- * the spine has no room for starts the ribs.
+ * the spine has no room for starts the ribs. Given a categoryOrder (the Layers decorator), the kinds
+ * between the piers follow it instead, from the bottom up (lying: from -X), each kind in one run,
+ * that structure too.
  */
 
-const norm = (a) => { let d = ((a % 360) + 360) % 360; if (d > 180) d -= 360; return d; };
+export const norm = (a) => { let d = ((a % 360) + 360) % 360; if (d > 180) d -= 360; return d; };
 const RAD = Math.PI / 180;
 /** How far from a pier level's middle the next level starts (m): half a docking lane's width, or less where that does not fit. */
 const LANE_HALVES = [2000, 1000, 500];
@@ -19,12 +21,12 @@ const isSidePier = (it) => /harbor_03/i.test(it.macro || '');
 const MAX_DEPTH = 12;
 
 /** A module's box (m, plan axes) turned by `yaw`, level. */
-function extent(it, yaw) {
+export function extent(it, yaw) {
   const s = it.size || { x: 100, y: 100, z: 100 }, c = Math.abs(Math.cos(yaw * RAD)), n = Math.abs(Math.sin(yaw * RAD));
   return { x: c * s.x + n * s.z, y: s.y, z: n * s.x + c * s.z };
 }
 /** Where a module's box has its middle, from the module's origin (item.centre, at yaw 0), turned by `yaw`. */
-function middle(it, yaw) {
+export function middle(it, yaw) {
   const o = it.centre || { x: 0, y: 0, z: 0 }, c = Math.cos(yaw * RAD), n = Math.sin(yaw * RAD);
   return { x: o.x * c + o.z * n, y: o.y, z: -o.x * n + o.z * c };
 }
@@ -45,17 +47,52 @@ function anglesOf(R) {
   };
 }
 /** The yaw that puts a module's long side along a heading (0: +Z, 90: +X). */
-const longAlong = (it, heading) => heading + ((it.size?.z ?? 1) >= (it.size?.x ?? 1) ? 0 : 90);
+export const longAlong = (it, heading) => heading + ((it.size?.z ?? 1) >= (it.size?.x ?? 1) ? 0 : 90);
+
+/** Each pier's mount: the module the plan connects it to. It goes with the pier, as in the blueprint. */
+export function mountsOf(piers, items) {
+  const mountOf = new Map(), mounts = new Set();
+  for (const pier of piers) {
+    const m = items.find(it => !it.isPier && !mounts.has(it) &&
+      ((pier.predecessor && it.index === pier.predecessor.index) || (it.predecessor && it.predecessor.index === pier.index)));
+    if (m) { mountOf.set(pier, m); mounts.add(m); }
+  }
+  return mountOf;
+}
+
+/**
+ * A pier turned level to `yaw` and its mount `m` (if any) turned with it: for each, its angles, its
+ * place from the pier's origin (d), and its box's size (e) and middle (box) from there.
+ */
+export function pierWithMount(it, m, yaw) {
+  const parts = [{ it, angles: { yaw: norm(yaw), pitch: 0, roll: 0 }, d: { x: 0, y: 0, z: 0 }, e: extent(it, yaw), box: middle(it, yaw) }];
+  if (m) {
+    // turned about the pier's origin with the pier (which the blueprint may have on its side or
+    // upside down: here it is level)
+    const T = times(rotationOf({ yaw }), transposed(rotationOf(it.rotation))), R = times(T, rotationOf(m.rotation));
+    const d = turned(T, { x: m.position.x - it.position.x, y: m.position.y - it.position.y, z: m.position.z - it.position.z });
+    const size = m.size || { x: 100, y: 100, z: 100 }, o = turned(R, m.centre || { x: 0, y: 0, z: 0 });
+    parts.push({ it: m, angles: anglesOf(R), d, e: turned(R.map(row => row.map(Math.abs)), size), box: { x: d.x + o.x, y: d.y + o.y, z: d.z + o.z } });
+  }
+  return parts;
+}
+
+/** The items by category, in the given order (categories it does not name last), as [{ category, list }]. */
+export function inOrder(items, categoryOrder) {
+  const all = [...new Set([...categoryOrder, ...items.map(it => it.category)])];
+  return all.map(category => ({ category, list: items.filter(it => it.category === category) })).filter(k => k.list.length);
+}
 
 /**
  * @param {Array<object>} items as placeStationPattern's; centre: the middle of the module's box from
  *   its origin, unturned (plan axes; default the origin)
  * @param {{ lying?: boolean, gap?: number, maxHeight?: number, maxRadius?: number }} [options]
  *   lying: the spine along X instead of upright; maxHeight: the station's greatest height;
- *   maxRadius: how far from the middle it may reach sideways
+ *   maxRadius: how far from the middle it may reach sideways; categoryOrder: the kinds' order along
+ *   the spine
  * @returns {Map} poses by item key, as placeStationPattern's, around the spine's middle (0, 0, 0)
  */
-export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, maxRadius = 8000 } = {}) {
+export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, maxRadius = 8000, categoryOrder = null } = {}) {
   // A: along the spine; B: the horizontal ribs' axis; C: the other ribs' axis
   const [A, B, C] = lying ? ['x', 'z', 'y'] : ['y', 'x', 'z'];
   const room = lying ? 2 * maxRadius : maxHeight;
@@ -68,13 +105,7 @@ export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, 
   // (alike sizes together, so that a level is not spread out by one big module)
   const byMacro = (a, b) => tallness(b) - tallness(a) || (a.macro < b.macro ? -1 : a.macro > b.macro ? 1 : (a.index ?? 0) - (b.index ?? 0));
   const piers = items.filter(it => it.isPier).sort(byMacro);
-  // Each pier's mount (the module the plan connects it to) goes with it, as in the blueprint
-  const mountOf = new Map(), mounts = new Set();
-  for (const pier of piers) {
-    const m = items.find(it => !it.isPier && !mounts.has(it) &&
-      ((pier.predecessor && it.index === pier.predecessor.index) || (it.predecessor && it.predecessor.index === pier.index)));
-    if (m) { mountOf.set(pier, m); mounts.add(m); }
-  }
+  const mountOf = mountsOf(piers, items), mounts = new Set(mountOf.values());
   const of = (...cats) => items.filter(it => !it.isPier && !mounts.has(it) && cats.includes(it.category)).sort(byMacro);
 
   // --- The spine: as much structure as fits end to end ---
@@ -92,7 +123,9 @@ export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, 
   const defense = of('defense');
   const known = ['structure', 'defense', 'habitation', 'production', 'docks', 'storage'];
   const others = items.filter(it => !it.isPier && !mounts.has(it) && !known.includes(it.category)).sort(byMacro);
-  const blocks = [
+  const blocks = categoryOrder ? inOrder([
+    ...surplus, ...items.filter(it => !it.isPier && !mounts.has(it) && it.category !== 'structure').sort(byMacro)
+  ], categoryOrder).map(k => k.list).reverse() : [
     defense.filter((_, i) => i % 2 === 0), of('habitation'), of('production'), of('docks'),
     of('storage'), others, defense.filter((_, i) => i % 2 === 1)
   ];
@@ -137,16 +170,7 @@ export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, 
     let across = start[C];
     const placed = list.map(([it, dir]) => {
       const [axis, sign] = dir, yaw = longAlong(it, headingTo(dir));
-      const parts = [{ it, angles: { yaw: norm(yaw), pitch: 0, roll: 0 }, d: { x: 0, y: 0, z: 0 }, e: extent(it, yaw), box: middle(it, yaw) }];
-      const m = mountOf.get(it);
-      if (m) {
-        // turned about the pier's origin with the pier (which the blueprint may have on its side or
-        // upside down: here it is level)
-        const T = times(rotationOf({ yaw }), transposed(rotationOf(it.rotation))), R = times(T, rotationOf(m.rotation));
-        const d = turned(T, { x: m.position.x - it.position.x, y: m.position.y - it.position.y, z: m.position.z - it.position.z });
-        const size = m.size || { x: 100, y: 100, z: 100 }, o = turned(R, m.centre || { x: 0, y: 0, z: 0 });
-        parts.push({ it: m, angles: anglesOf(R), d, e: turned(R.map(row => row.map(Math.abs)), size), box: { x: d.x + o.x, y: d.y + o.y, z: d.z + o.z } });
-      }
+      const parts = pierWithMount(it, mountOf.get(it), yaw);
       const inner = Math.min(...parts.map(q => sign * q.box[axis] - q.e[axis] / 2));
       const outer = Math.max(...parts.map(q => sign * q.box[axis] + q.e[axis] / 2));
       const side = (k) => Math.max(...parts.map(q => Math.abs(q.box[k]) + q.e[k] / 2));
@@ -160,7 +184,7 @@ export function placeSpine(items, { lying = false, gap = 50, maxHeight = 20000, 
   // The room between two levels: bare spine beside a pier level whose lane is wider than it
   const between = (a, b, lane) => Math.max(gap, ...[a, b].filter(l => l.lane).map(l => lane - l.size / 2));
   const build = (depth, lane) => {
-    const levels = ends[0].map(pierLevel), struts = [...surplus];
+    const levels = ends[0].map(pierLevel), struts = categoryOrder ? [] : [...surplus];
     for (const block of blocks) {
       const queue = [...block];
       while (queue.length) levels.push(fillLevel(queue, depth, struts));

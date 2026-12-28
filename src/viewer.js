@@ -5876,8 +5876,8 @@ export class StationViewer {
   /**
    * The Actionable Decorators, processed in the order the panel shows them (getDecoratorSteps), each
    * on the result of the ones above it:
-   * - Layers: the order the modules are placed in; with no layout above it, places them in
-   *   category clusters.
+   * - Layers: the order the kinds of module are placed in, for every placement in the list (a
+   *   pattern layout stacks them in it, the first at the bottom); on its own, category clusters.
    * - Alignment Anchor: places the modules in layers from that anchor; below a pattern layout, moves
    *   the station as it stands to the anchor (anchorStation).
    * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap): lays the station out in the middle
@@ -6156,9 +6156,11 @@ export class StationViewer {
     const b = this.getModuleWorldBoundingBox(m), at = m.getWorldPosition(new THREE.Vector3());
     m.rotation.copy(was);
     m.updateMatrixWorld(true);
+    // (to the cm: the same wherever the module is, so that alike modules always sort alike)
+    const cm = (v) => Math.round(v * 100) / 100;
     return {
-      size: { x: b.max.x - b.min.x, y: b.max.y - b.min.y, z: b.max.z - b.min.z },
-      centre: { x: (b.min.x + b.max.x) / 2 - at.x, y: (b.min.y + b.max.y) / 2 - at.y, z: -((b.min.z + b.max.z) / 2 - at.z) }
+      size: { x: cm(b.max.x - b.min.x), y: cm(b.max.y - b.min.y), z: cm(b.max.z - b.min.z) },
+      centre: { x: cm((b.min.x + b.max.x) / 2 - at.x), y: cm((b.min.y + b.max.y) / 2 - at.y), z: cm(-((b.min.z + b.max.z) / 2 - at.z)) }
     };
   }
 
@@ -6193,10 +6195,12 @@ export class StationViewer {
     const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
     const bb = getPlotBoundingBox(plotConfig);
     const items = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
-    // (the spines set the modules' real boxes side by side; many models have theirs off their origin)
-    if (features.spineUpright || features.spineLying) for (const it of items) Object.assign(it, this.moduleBoxUnturned(it.key));
+    // With the Layers decorator listed, its order is the order the kinds are laid out in
+    const categoryOrder = getDecoratorSteps().some(s => s.decoratorId === 'layers') ? getLayerPlacementCategoryOrder() : null;
+    // (these set the modules' real boxes side by side; many models have theirs off their origin)
+    if (categoryOrder || features.spineUpright || features.spineLying) for (const it of items) Object.assign(it, this.moduleBoxUnturned(it.key));
     const halfSpan = Math.min(bb.maxX - bb.minX, bb.maxZ - bb.minZ) / 2;
-    const poses = this.layStationPattern(items, patterns, features, bb, Math.max(2000, halfSpan - 500));
+    const poses = this.layStationPattern(items, patterns, features, bb, Math.max(2000, halfSpan - 500), categoryOrder);
     // What a big plan still pushes past the plot (the pattern needs more room than the plot has)
     // comes back just inside the edge, then off whatever it lands on (moveModulesClear: the nearest
     // clear place, out of every pier zone). Those modules leave the pattern; the rest keep it.
@@ -6281,13 +6285,14 @@ export class StationViewer {
    * One placement of the Station Pattern layout at a given reach: placeStationPattern, the station
    * centred in the plot, then the slide pass with the real world boxes. Returns the poses.
    */
-  layStationPattern(items, patterns, features, bb, maxRadius) {
+  layStationPattern(items, patterns, features, bb, maxRadius, categoryOrder = null) {
     const modules = this.modulesGroup.children;
     const poses = placeStationPattern(items, patterns, features, {
       gap: 50,
       // the whole station's height (placeStationPattern leaves room for what goes below the base)
       maxHeight: Math.max(2000, (bb.maxY - bb.minY) - 1000),
-      maxRadius
+      maxRadius,
+      categoryOrder
     });
     let minY = Infinity, maxY = -Infinity;
     for (const it of items) {
