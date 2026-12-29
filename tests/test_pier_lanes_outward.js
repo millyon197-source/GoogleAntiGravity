@@ -119,7 +119,7 @@ for (const orient of ['top', 'center', 'bottom']) {
 }
 console.log('  ✓ [PASS] top / center / bottom orientations point every pier lane out of the plot');
 
-for (const sel of [['spread'], ['stacked'], ['lanes'], ['spread', 'stacked', 'lanes']]) {
+for (const sel of [['spread'], ['stacked'], ['spread', 'stacked']]) {
   const viewer = makeViewer();
   applyDocksPerimeterPlacement(new Set(sel), viewer);
   assertLanesOutward(viewer, `perimeter ${sel.join('+')}`);

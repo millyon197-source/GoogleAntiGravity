@@ -8,7 +8,7 @@ import fs from 'fs';
 import * as THREE from 'three';
 import { laneBoxesFromXml, clampsFromXml } from '../generate_pier_lanes.js';
 import { addXmlLaneBoxes } from '../packages/adapter-three/src/models/module-mesh-loader.js';
-import { getDockInvisibleWorldBoundingBox, ensureNoDocksInvisibleOverlap } from '../src/module-display-panel.js';
+import { getDockInvisibleWorldBoundingBox } from '../src/module-display-panel.js';
 
 console.log('[*] Testing pier lane boxes built from the pier XML...');
 
@@ -111,17 +111,7 @@ assert.strictEqual(pier('pier_arg_harbor_01_macro', BOXES.pier_arg_harbor_01, { 
 assert.strictEqual(pier('pier_bor_tradestation_01_macro', undefined).added.length, 0, 'no lane data: nothing added');
 console.log('  ✓ loader adds a hidden lane box only to piers without a lane model');
 
-// 4. The lane overlap pass now separates two such piers
-const p1 = pier('pier_ter_harbor_01_macro', ter01, { x: 0 }).root;
-const p2 = pier('pier_ter_harbor_01_macro', ter01, { x: 1000 }).root;
-ensureNoDocksInvisibleOverlap([p1, p2], null);
-p1.updateMatrixWorld(true);
-p2.updateMatrixWorld(true);
-const b1 = getDockInvisibleWorldBoundingBox(p1), b2 = getDockInvisibleWorldBoundingBox(p2);
-assert.ok(!b1.intersectsBox(b2), 'lane boxes from the XML no longer overlap');
-console.log('  ✓ lanes of piers without a lane model are kept apart');
-
-// 5. Clamps: one per exclusion zone, starting at the docking bay facing the same way next to it
+// 4. Clamps: one per exclusion zone, starting at the docking bay facing the same way next to it
 // (X mirrored to mesh space); a zone with no bay close by starts at the zone; no zones -> the bays
 const CLAMPS = JSON.parse(fs.readFileSync(new URL('../src/pier-clamps.json', import.meta.url), 'utf8'));
 const clampXml = `<component><connections>

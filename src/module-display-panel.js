@@ -1913,10 +1913,11 @@ function replaceStationAroundDocks(v) {
 }
 
 export const DOCKS_PERIMETER_STORAGE_KEY = 'x4_docks_perimeter_selections';
+const PERIMETER_OPTIONS = ['stacked', 'spread'];
 let currentDocksPerimeterSelections = new Set();
 
 /**
- * Get current active Perimeter multi-selections (Set of 'lanes' | 'stacked' | 'spread').
+ * Get current active Perimeter multi-selections (Set of 'stacked' | 'spread').
  * @returns {Set<string>}
  */
 export function getDocksPerimeterSelections() {
@@ -1926,7 +1927,7 @@ export function getDocksPerimeterSelections() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          currentDocksPerimeterSelections = new Set(parsed.filter(x => ['lanes', 'stacked', 'spread'].includes(x)));
+          currentDocksPerimeterSelections = new Set(parsed.filter(x => PERIMETER_OPTIONS.includes(x)));
           return new Set(currentDocksPerimeterSelections);
         }
       }
@@ -1942,7 +1943,7 @@ export function getDocksPerimeterSelections() {
  */
 export function setDocksPerimeterSelections(selections, viewer = null) {
   const arr = Array.isArray(selections) ? selections : (selections instanceof Set ? Array.from(selections) : []);
-  const valid = arr.filter(x => ['lanes', 'stacked', 'spread'].includes(x));
+  const valid = arr.filter(x => PERIMETER_OPTIONS.includes(x));
   currentDocksPerimeterSelections = new Set(valid);
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem(DOCKS_PERIMETER_STORAGE_KEY, JSON.stringify(valid));
@@ -1950,21 +1951,6 @@ export function setDocksPerimeterSelections(selections, viewer = null) {
   const v = viewer || activeViewerInstance || (typeof window !== 'undefined' ? window.viewer : null);
   if (v && !replaceStationAroundDocks(v)) {
     applyDocksPerimeterPlacement(currentDocksPerimeterSelections, v);
-  }
-}
-
-/**
- * Clear all Perimeter multi-selections and reset docks placement.
- * @param {object} [viewer]
- */
-export function clearDocksPerimeterSelections(viewer = null) {
-  currentDocksPerimeterSelections.clear();
-  if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem(DOCKS_PERIMETER_STORAGE_KEY);
-  }
-  const v = viewer || activeViewerInstance || (typeof window !== 'undefined' ? window.viewer : null);
-  if (v && !replaceStationAroundDocks(v)) {
-    applyDocksPerimeterPlacement(new Set(), v);
   }
 }
 
@@ -2137,54 +2123,6 @@ export function getDockInvisibleWorldBoundingBox(moduleObj, viewer = null) {
   }
 
   return (hasInvis && box && !box.isEmpty()) ? box : null;
-}
-
-/**
- * Insures no docks invisible geometries bounding boxes overlap.
- */
-export function ensureNoDocksInvisibleOverlap(dockModules, plotBounds, viewer = null) {
-  if (!dockModules || dockModules.length < 2) return;
-  const gap = 50;
-
-  for (let iter = 0; iter < 10; iter++) {
-    let anyResolved = false;
-
-    for (let i = 0; i < dockModules.length; i++) {
-      for (let j = i + 1; j < dockModules.length; j++) {
-        const modA = dockModules[i];
-        const modB = dockModules[j];
-        if (typeof modA.updateMatrixWorld === 'function') modA.updateMatrixWorld(true);
-        if (typeof modB.updateMatrixWorld === 'function') modB.updateMatrixWorld(true);
-
-        const boxA = getDockInvisibleWorldBoundingBox(modA, viewer);
-        const boxB = getDockInvisibleWorldBoundingBox(modB, viewer);
-
-        if (boxA && boxB && boxA.intersectsBox(boxB)) {
-          const overlapX = Math.min(boxA.max.x, boxB.max.x) - Math.max(boxA.min.x, boxB.min.x);
-          const overlapZ = Math.min(boxA.max.z, boxB.max.z) - Math.max(boxA.min.z, boxB.min.z);
-
-          // For approach lanes, separate along horizontal axis (X or Z)
-          if (overlapX <= overlapZ) {
-            const shiftAmountX = overlapX + gap;
-            const dirX = (modA.position?.x ?? 0) <= (modB.position?.x ?? 0) ? -1 : 1;
-            if (modA.position) modA.position.x += dirX * (shiftAmountX / 2);
-            if (modB.position) modB.position.x -= dirX * (shiftAmountX / 2);
-          } else {
-            const shiftAmountZ = overlapZ + gap;
-            const dirZ = (modA.position?.z ?? 0) <= (modB.position?.z ?? 0) ? -1 : 1;
-            if (modA.position) modA.position.z += dirZ * (shiftAmountZ / 2);
-            if (modB.position) modB.position.z -= dirZ * (shiftAmountZ / 2);
-          }
-
-          if (typeof modA.updateMatrixWorld === 'function') modA.updateMatrixWorld(true);
-          if (typeof modB.updateMatrixWorld === 'function') modB.updateMatrixWorld(true);
-          anyResolved = true;
-        }
-      }
-    }
-
-    if (!anyResolved) break;
-  }
 }
 
 const LANE_FACTIONS = ['_arg_', '_par_', '_tel_', '_spl_', '_ter_', '_bor_'];
@@ -3812,7 +3750,7 @@ export function keepModulesInsidePlot(modules, plotBounds, viewer = null) {
 }
 
 /**
- * Apply docks perimeter placement (clear, lanes, stacked, spread).
+ * Apply docks perimeter placement (stacked, spread); with neither, the docks go by the Vertical orientation alone.
  * @param {Array<string>|Set<string>} [selections]
  * @param {object} [viewer]
  */
@@ -3820,12 +3758,9 @@ export function applyDocksPerimeterPlacement(selections = null, viewer = null) {
   const v = viewer || activeViewerInstance || (typeof window !== 'undefined' ? window.viewer : null);
   if (!v || !v.modulesGroup || !v.modulesGroup.children || v.modulesGroup.children.length === 0) return;
 
-  const selSet = selections instanceof Set
-    ? selections
-    : (Array.isArray(selections) ? new Set(selections) : getDocksPerimeterSelections());
+  const selSet = new Set([...(selections || getDocksPerimeterSelections())].filter(x => PERIMETER_OPTIONS.includes(x)));
 
-  // Clear removes all multi-selected checks and reverts to base vertical orientation
-  if (selSet.has('clear') || selSet.size === 0) {
+  if (selSet.size === 0) {
     applyDocksVerticalOrientation(getDocksVerticalOrientation(), v);
     return;
   }
@@ -4021,11 +3956,6 @@ export function applyDocksPerimeterPlacement(selections = null, viewer = null) {
     isFixed: (m) => stacked.has(m)
   });
 
-  // lanes insure no docks invisible geometries BB overlap
-  if (selSet.has('lanes')) {
-    ensureNoDocksInvisibleOverlap(dockModules.filter(m => !stacked.has(m)), plotBounds, v);
-  }
-
   // Keep each module's own BB (lanes excluded) inside the plot and sync plan coordinates
   keepModulesInsidePlot(v.modulesGroup.children, plotBounds, v);
   // Nothing else may sit in the stacks' space
@@ -4046,7 +3976,7 @@ export function applyDocksPerimeterPlacement(selections = null, viewer = null) {
 
 /**
  * Creates the Perimeter multi-selection dropdown group DOM element.
- * Options: clear, lanes, stacked, spread
+ * Options: stacked, spread
  */
 export function createPerimeterMultiSelectGroup(idPrefix, viewer = null) {
   const container = document.createElement('div');
@@ -4066,12 +3996,11 @@ export function createPerimeterMultiSelectGroup(idPrefix, viewer = null) {
   toggleBtn.id = `${idPrefix}-perimeter-toggle`;
   toggleBtn.className = 'cyber-multiselect-toggle';
   toggleBtn.setAttribute('aria-label', 'Perimeter');
-  toggleBtn.title = 'Perimeter placement options: clear, lanes, stacked, spread';
+  toggleBtn.title = 'Perimeter placement options: stacked, spread';
 
   const menu = document.createElement('div');
   menu.className = 'cyber-multiselect-menu hidden';
 
-  const options = ['clear', 'lanes', 'stacked', 'spread'];
   const activeSelections = getDocksPerimeterSelections();
 
   function updateToggleText() {
@@ -4085,11 +4014,9 @@ export function createPerimeterMultiSelectGroup(idPrefix, viewer = null) {
 
   updateToggleText();
 
-  const checkboxes = {};
-
-  options.forEach(opt => {
+  PERIMETER_OPTIONS.forEach(opt => {
     const item = document.createElement('div');
-    item.className = 'cyber-multiselect-item' + (opt === 'clear' ? ' cyber-multiselect-clear' : '');
+    item.className = 'cyber-multiselect-item';
     if (item.dataset) {
       item.dataset.value = opt;
     }
@@ -4102,7 +4029,6 @@ export function createPerimeterMultiSelectGroup(idPrefix, viewer = null) {
     cb.id = `${idPrefix}-perimeter-${opt}`;
     cb.value = opt;
     cb.checked = activeSelections.has(opt);
-    checkboxes[opt] = cb;
 
     const optLabel = document.createElement('label');
     optLabel.htmlFor = cb.id;
@@ -4114,33 +4040,18 @@ export function createPerimeterMultiSelectGroup(idPrefix, viewer = null) {
     const handleOptionToggle = (e) => {
       if (e) e.stopPropagation();
       const v = viewer || activeViewerInstance || (typeof window !== 'undefined' ? window.viewer : null);
-      if (opt === 'clear') {
-        // Clear removes all multi-selected checks
-        cb.checked = false;
-        options.forEach(k => {
-          if (checkboxes[k]) checkboxes[k].checked = false;
-        });
-        activeSelections.clear();
-        currentDocksPerimeterSelections.clear();
-        if (typeof localStorage !== 'undefined') {
-          localStorage.removeItem(DOCKS_PERIMETER_STORAGE_KEY);
-        }
-        updateToggleText();
-        if (!replaceStationAroundDocks(v)) applyDocksPerimeterPlacement(activeSelections, v);
+      if (cb.checked) {
+        activeSelections.add(opt);
+        currentDocksPerimeterSelections.add(opt);
       } else {
-        if (cb.checked) {
-          activeSelections.add(opt);
-          currentDocksPerimeterSelections.add(opt);
-        } else {
-          activeSelections.delete(opt);
-          currentDocksPerimeterSelections.delete(opt);
-        }
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(DOCKS_PERIMETER_STORAGE_KEY, JSON.stringify(Array.from(activeSelections)));
-        }
-        updateToggleText();
-        if (!replaceStationAroundDocks(v)) applyDocksPerimeterPlacement(activeSelections, v);
+        activeSelections.delete(opt);
+        currentDocksPerimeterSelections.delete(opt);
       }
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(DOCKS_PERIMETER_STORAGE_KEY, JSON.stringify(Array.from(activeSelections)));
+      }
+      updateToggleText();
+      if (!replaceStationAroundDocks(v)) applyDocksPerimeterPlacement(activeSelections, v);
     };
 
     cb.addEventListener('click', (e) => e.stopPropagation());

@@ -403,7 +403,7 @@ const station = () => [
   makeModule(7, 'dockarea_arg_m_station_01_lowtech_macro', [400, 260, 400], [3000, 0, -3000])
 ];
 for (const orient of ['top', 'center', 'bottom']) {
-  for (const sel of [['stacked'], ['spread', 'lanes'], ['lanes'], ['spread', 'stacked', 'lanes']]) {
+  for (const sel of [['stacked'], ['spread'], ['spread', 'stacked']]) {
     const v = makeViewer(station());
     panel.setDocksVerticalOrientation(orient, v);
     panel.applyDocksPerimeterPlacement(new Set(sel), v);
@@ -420,16 +420,16 @@ for (const orient of ['top', 'center', 'bottom']) {
   panel.applyDocksVerticalOrientation(orient, v2);
   assertClear(v2, `vertical ${orient}, snapped module`);
 }
-// Perimeter "lanes" keeps piers where they are: a module between a pier and its wall must move
+// Without Perimeter options piers keep their X and Z: a module between a pier and its wall must move
 {
   const v = makeViewer([makePier(1, [5000, 0, 0], 0)]);
   panel.setDocksVerticalOrientation('center', v); // runs the vertical layout itself, before the blocker exists
   const blocker = makeModule(2, 'hab_arg_l_01_macro', [400, 400, 400], [8000, 0, 0]);
   v.modulesGroup.add(blocker);
   v.currentPlan.modules.push({ index: 2, macro: blocker.userData.macro, position: { x: 0, y: 0, z: 0 }, rotation: { yaw: 0, pitch: 0, roll: 0 } });
-  panel.applyDocksPerimeterPlacement(new Set(['lanes']), v);
+  panel.applyDocksPerimeterPlacement(new Set(), v);
   assert.ok(panel.getPierLaneWorldDirection(byIndex(v, 1)).x > 0.99, 'pier lanes turned out through the nearest (+X) wall');
-  assertClear(v, 'perimeter lanes, module in front of the pier');
+  assertClear(v, 'no perimeter options, module in front of the pier');
 }
 console.log('  ✓ prongs clear after Perimeter placement and docks vertical orientation');
 

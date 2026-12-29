@@ -7,12 +7,10 @@ import {
   getDocksVerticalOrientation,
   getDocksPerimeterSelections,
   setDocksPerimeterSelections,
-  clearDocksPerimeterSelections,
   applyDocksPerimeterPlacement,
   createUnifiedLayersCard,
   createActionableElementCard,
   createPerimeterMultiSelectGroup,
-  ensureNoDocksInvisibleOverlap,
   getDockInvisibleWorldBoundingBox,
   isPierModule,
   isGeometryInvisibleComponent,
@@ -82,47 +80,35 @@ assert.ok(multiselectMenu, 'Perimeter dropdown menu should exist');
 
 const menuItems = Array.from(multiselectMenu.querySelectorAll('.cyber-multiselect-item'));
 const itemValues = menuItems.map(it => it.dataset.value);
-assert.deepStrictEqual(itemValues, ['clear', 'lanes', 'stacked', 'spread'], 'Dropdown selections must be clear, lanes, stacked, spread');
+assert.deepStrictEqual(itemValues, ['stacked', 'spread'], 'Dropdown selections must be stacked, spread');
 
-console.log('✓ Verified: Vertical dropdown is placed just outside Orientation label, Perimeter dropdown exists with options (clear, lanes, stacked, spread).');
+console.log('✓ Verified: Vertical dropdown is placed just outside Orientation label, Perimeter dropdown exists with options (stacked, spread).');
 
 // =========================================================================
-// Test 2: Multi-selection and Clear behavior
+// Test 2: Multi-selection behavior
 // =========================================================================
-console.log('\n--- Test 2: Multi-selection interaction & Clear removes all checks ---');
+console.log('\n--- Test 2: Multi-selection interaction ---');
 
-clearDocksPerimeterSelections();
+setDocksPerimeterSelections([]);
 assert.strictEqual(getDocksPerimeterSelections().size, 0, 'Initially selections should be empty');
 
-const clearCb = multiselectMenu.querySelector('input[value="clear"]');
-const lanesCb = multiselectMenu.querySelector('input[value="lanes"]');
 const stackedCb = multiselectMenu.querySelector('input[value="stacked"]');
 const spreadCb = multiselectMenu.querySelector('input[value="spread"]');
+const toggle = (cb, on) => { cb.checked = on; cb.dispatchEvent(new dom.window.Event('change')); };
+toggle(stackedCb, true);
+toggle(spreadCb, true);
+assert.deepStrictEqual([...getDocksPerimeterSelections()], ['stacked', 'spread'], 'both can be checked');
+toggle(stackedCb, false);
+assert.deepStrictEqual([...getDocksPerimeterSelections()], ['spread'], 'each unchecks alone');
+toggle(spreadCb, false);
+assert.strictEqual(getDocksPerimeterSelections().size, 0, 'unchecking all leaves none');
 
-assert.ok(clearCb && lanesCb && stackedCb && spreadCb, 'All checkboxes must exist');
+// Options there once were, as a browser may still have them saved, count for nothing
+localStorage.setItem('x4_docks_perimeter_selections', JSON.stringify(['lanes', 'clear', 'spread']));
+assert.deepStrictEqual([...getDocksPerimeterSelections()], ['spread'], 'saved lanes and clear are left out');
+setDocksPerimeterSelections([]);
 
-// Select 'lanes'
-lanesCb.checked = true;
-lanesCb.dispatchEvent(new dom.window.Event('change'));
-assert.ok(getDocksPerimeterSelections().has('lanes'), 'lanes must be in selections');
-
-// Select 'stacked'
-stackedCb.checked = true;
-stackedCb.dispatchEvent(new dom.window.Event('change'));
-assert.ok(getDocksPerimeterSelections().has('stacked'), 'stacked must be in selections');
-assert.ok(getDocksPerimeterSelections().has('lanes'), 'lanes must still be in selections');
-
-// Click 'clear'
-clearCb.checked = true;
-clearCb.dispatchEvent(new dom.window.Event('change'));
-
-assert.strictEqual(lanesCb.checked, false, 'lanes must be unchecked on clear');
-assert.strictEqual(stackedCb.checked, false, 'stacked must be unchecked on clear');
-assert.strictEqual(spreadCb.checked, false, 'spread must be unchecked on clear');
-assert.strictEqual(clearCb.checked, false, 'clear itself must remain unchecked');
-assert.strictEqual(getDocksPerimeterSelections().size, 0, 'All selections cleared');
-
-console.log('✓ Verified: Multi-selection toggles correctly and Clear removes all checks.');
+console.log('✓ Verified: Multi-selection toggles correctly.');
 
 // =========================================================================
 // Test 3: "stacked" places the largest piers along the longest dimension displaced vertically by BB;
@@ -245,73 +231,20 @@ assert.ok(d5.position.y > d1.position.y, 'Dock 5 should stack vertically above D
 console.log('✓ Verified: Spread distributes docks evenly to 4 walls, and multiples beyond 4 walls stack vertically.');
 
 // =========================================================================
-// Test 5: "lanes" insures no docks invisible geometries BB overlap
+// Test 5: Removal of a checked selection causes re-evaluation
 // =========================================================================
-console.log('\n--- Test 5: Lanes Insure No Invisible Geometries Overlap ---');
+console.log('\n--- Test 5: Removal of a Checked Selection Re-evaluates Remaining ---');
 
-// Create 2 pier docks with large invisible approach corridor meshes overlapping at origin
-function createMockDockWithInvisible(macro, x, y, z, invisW, invisH, invisD) {
-  const group = new THREE.Group();
-  group.name = macro;
-  group.userData = { macro, initialSize: { x: 200, y: 100, z: 200 } };
-  group.position.set(x, y, z);
+// Activate 'spread' and 'stacked'
+setDocksPerimeterSelections(['spread', 'stacked'], mockViewer);
+assert.deepStrictEqual(Array.from(getDocksPerimeterSelections()), ['spread', 'stacked']);
 
-  const physical = new THREE.Mesh(
-    new THREE.BoxGeometry(200, 100, 200),
-    new THREE.MeshBasicMaterial()
-  );
-  physical.name = 'part_main-lod0';
-  group.add(physical);
-
-  const invis = new THREE.Mesh(
-    new THREE.BoxGeometry(invisW, invisH, invisD),
-    new THREE.MeshBasicMaterial()
-  );
-  invis.name = 'geometryinvisible-approach';
-  invis.userData = { isGeometryInvisible: true };
-  group.add(invis);
-
-  return group;
-}
-
-const pier1 = createMockDockWithInvisible('pier_01', 0, 0, 0, 2000, 500, 2000);
-const pier2 = createMockDockWithInvisible('pier_02', 100, 0, 100, 2000, 500, 2000);
-
-pier1.updateMatrixWorld(true);
-pier2.updateMatrixWorld(true);
-
-const box1Before = getDockInvisibleWorldBoundingBox(pier1);
-const box2Before = getDockInvisibleWorldBoundingBox(pier2);
-assert.ok(box1Before && box2Before, 'Invisible bounding boxes should be computed');
-assert.ok(box1Before.intersectsBox(box2Before), 'Invisible geometries initially overlap');
-
-mockViewer.modulesGroup.children = [pier1, pier2];
-setDocksPerimeterSelections(['lanes'], mockViewer);
-
-pier1.updateMatrixWorld(true);
-pier2.updateMatrixWorld(true);
-
-const box1After = getDockInvisibleWorldBoundingBox(pier1);
-const box2After = getDockInvisibleWorldBoundingBox(pier2);
-assert.strictEqual(box1After.intersectsBox(box2After), false, 'Lanes must insure no invisible geometry BB overlap');
-
-console.log('✓ Verified: Lanes successfully resolves invisible geometry bounding box overlaps.');
-
-// =========================================================================
-// Test 6: Removal of a checked selection causes re-evaluation
-// =========================================================================
-console.log('\n--- Test 6: Removal of a Checked Selection Re-evaluates Remaining ---');
-
-// Activate 'spread' and 'lanes'
-setDocksPerimeterSelections(['spread', 'lanes'], mockViewer);
-assert.deepStrictEqual(Array.from(getDocksPerimeterSelections()), ['spread', 'lanes']);
-
-// Now remove 'lanes', leaving 'spread'
+// Now remove 'stacked', leaving 'spread'
 setDocksPerimeterSelections(['spread'], mockViewer);
 assert.deepStrictEqual(Array.from(getDocksPerimeterSelections()), ['spread']);
 
 // Now remove 'spread' (all unchecked)
-clearDocksPerimeterSelections(mockViewer);
+setDocksPerimeterSelections([], mockViewer);
 assert.strictEqual(getDocksPerimeterSelections().size, 0);
 
 console.log('✓ Verified: Removal of checked selections re-evaluates remaining selections cleanly.');

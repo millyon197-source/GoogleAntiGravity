@@ -71,7 +71,6 @@ import {
   isDocks1Present,
   getDocksPerimeterSelections,
   setDocksPerimeterSelections,
-  clearDocksPerimeterSelections,
   applyDocksPerimeterPlacement,
   keepModulesInsidePlot,
   clearPierProngCorridors,
@@ -6249,7 +6248,7 @@ export class StationViewer {
     }
     if (isDocks1Present() && modules.some(m => m && m.visible !== false && isDockOrPierModule(m))) {
       const perimeterSelections = getDocksPerimeterSelections();
-      if (perimeterSelections.size > 0 && !perimeterSelections.has('clear')) applyDocksPerimeterPlacement(perimeterSelections, this);
+      if (perimeterSelections.size > 0) applyDocksPerimeterPlacement(perimeterSelections, this);
       else applyDocksVerticalOrientation(getDocksVerticalOrientation(), this);
       return;
     }
@@ -6953,10 +6952,6 @@ export class StationViewer {
 
   setDocksPerimeterSelections(selections) {
     return setDocksPerimeterSelections(selections, this);
-  }
-
-  clearDocksPerimeterSelections() {
-    return clearDocksPerimeterSelections(this);
   }
 
   applyDocksPerimeterPlacement(selections) {

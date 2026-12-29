@@ -4132,18 +4132,6 @@ body.sample-dragging-active {
   cursor: pointer;
 }
 
-.cyber-multiselect-clear {
-  border-top: 1px solid rgba(0, 245, 255, 0.15);
-  margin-top: 2px;
-  padding-top: 4px;
-  color: #fc8181;
-}
-
-.cyber-multiselect-clear:hover {
-  color: #ff4d4f;
-  background: rgba(255, 77, 79, 0.15);
-}
-
 .cyber-select-orientation {
   padding: 2px 6px;
   font-size: 0.72rem;

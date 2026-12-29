@@ -116,7 +116,7 @@ for (const orient of ['top', 'center', 'bottom']) {
 console.log('  ✓ top / center / bottom keep every module inside the plot');
 
 // 3. Perimeter placements
-for (const sel of [['spread'], ['stacked'], ['lanes'], ['spread', 'stacked', 'lanes']]) {
+for (const sel of [['spread'], ['stacked'], ['spread', 'stacked']]) {
   const v = makeViewer();
   panel.applyDocksPerimeterPlacement(new Set(sel), v);
   assertInside(v, `perimeter ${sel.join('+')}`);

@@ -196,7 +196,7 @@ const cases = [
 ];
 for (const [plot, walls] of cases) {
   for (const orient of ['top', 'center', 'bottom']) {
-    for (const sel of [['stacked'], ['spread', 'lanes'], ['lanes'], ['spread', 'stacked', 'lanes']]) {
+    for (const sel of [['stacked'], ['spread'], ['spread', 'stacked']]) {
       const v = makeViewer(plot);
       panel.setDocksVerticalOrientation(orient, v);
       panel.applyDocksPerimeterPlacement(new Set(sel), v);
