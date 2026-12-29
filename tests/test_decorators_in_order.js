@@ -38,7 +38,6 @@ const viewerWith = () => {
   const v = Object.create(StationViewer.prototype), ran = [];
   v.modulesGroup = new THREE.Group(); v.modulesGroup.add(new THREE.Group());
   v.applyLayoutBehavior = (key) => { ran.push(key); v.lastLayoutArgs = { key }; };
-  v.applyAlignmentBehavior = (key) => ran.push(`place:${key}`);
   v.anchorStation = (key) => ran.push(`move:${key}`);
   v.restoreBlueprintRotations = () => ran.push('unturn');
   v.highlightLayer = () => {}; v.fitCameraToStation = () => {}; v.renderScene = () => {};
@@ -47,10 +46,11 @@ const viewerWith = () => {
 const list = (...items) => { reset(); for (const [id, k] of items) add(id, k); };
 const { v, run } = viewerWith();
 list(['layers', 0]); assert.strictEqual(run(), 'clusters');
-list(['layers', 0], ['alignment-anchor', A.ground]); assert.strictEqual(run(), 'place:align-ground');
+list(['layers', 0], ['alignment-anchor', A.ground]); assert.strictEqual(run(), 'clusters move:align-ground');
+list(['alignment-anchor', A.ground], ['layers', 0]); assert.strictEqual(run(), 'clusters move:align-ground', 'the anchor counts on either side of the Layers');
 list(['alignment-anchor', A.ground], ['spinal-tap', 0]); assert.strictEqual(run(), 'pattern', 'the layout below the anchor replaces it');
 list(['spinal-tap', 0], ['alignment-anchor', A.ground]); assert.strictEqual(run(), 'pattern move:align-ground', 'the anchor below the layout moves it');
-list(['alignment-anchor', A.center]); assert.strictEqual(run(), 'unturn place:align-center', 'after a pattern, the modules start as the blueprint turns them');
+list(['alignment-anchor', A.center]); assert.strictEqual(run(), 'move:align-center', 'an anchor alone moves the station as it stands');
 panel.setBlueprintModeActive(true, {}); assert.strictEqual(run(), '', 'Blueprint skips them all');
 console.log('  ✓ each decorator works on the result of the ones above it');
 

@@ -95,7 +95,6 @@ setDocksVerticalOrientation('center');
 
 // Set prior layout args and alignment behavior on viewer
 viewer.lastLayoutArgs = { key: 'clusters', name: 'Category Clusters' };
-viewer.activeAlignmentBehavior = { key: 'anchor-center', name: 'Center' };
 
 // 4. Call loadStationPlanContents
 let modulesAtLastPanelRender = -1;
@@ -111,7 +110,6 @@ assert.strictEqual(isBlueprintModeActive(), true, 'Blueprint mode must be active
 
 // Verify that lingering procedural layout args were cleared
 assert.strictEqual(viewer.lastLayoutArgs, null, 'lastLayoutArgs must be null upon blueprint load');
-assert.strictEqual(viewer.activeAlignmentBehavior, null, 'activeAlignmentBehavior must be null upon blueprint load');
 
 // 5. Verify modules were NOT repositioned by vertical orientation (or any layout property)
 const loadedDockGroup = viewer.modulesGroup.children.find(c => c.userData.macro === originalDock.macro);

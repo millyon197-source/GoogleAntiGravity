@@ -584,7 +584,6 @@ export function removeActionableElement(idOrElementId) {
     saveActionableElements(activeActionableElements);
 
     if (activeViewerInstance) {
-      if (removed.decoratorId === 'alignment-anchor') activeViewerInstance.activeAlignmentBehavior = null;
       const layerOrder = getLayerPlacementCategoryOrder();
       applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance);
     }
@@ -1898,9 +1897,6 @@ export function setDocksVerticalOrientation(val, viewer = null) {
       applyDocksPerimeterPlacement(perimeterSelections, v);
     } else {
       applyDocksVerticalOrientation(val, v);
-    }
-    if (!isBlueprintModeActive() && typeof v.applyAlignmentBehavior === 'function' && v.activeAlignmentBehavior) {
-      v.applyAlignmentBehavior(v.activeAlignmentBehavior.key, v.activeAlignmentBehavior.name, v.activeAlignmentBehavior.activeEntries);
     }
   }
 }

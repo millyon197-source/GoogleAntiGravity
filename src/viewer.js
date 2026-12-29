@@ -59,7 +59,6 @@ import {
   getLayerPlacementCategoryOrder,
   sortModulesByLayerCategoryOrder,
   clampModulePositionToPlot,
-  calculateLayeredPlacement,
   doBoxesOverlap,
   ensureNoBoundingBoxOverlaps,
   moveMovingModuleOutsideOverlap,
@@ -1278,7 +1277,6 @@ export class StationViewer {
     // Upon loading a blueprint, do not use any Layout properties for any placement.
     // Blueprint mode must be active, clearing any lingering procedural layout settings.
     this.lastLayoutArgs = null;
-    this.activeAlignmentBehavior = null;
     resetDocksVerticalAppliedToCurrentPlan();
     setBlueprintModeActive(true, this);
 
@@ -1307,7 +1305,6 @@ export class StationViewer {
     // Consider the order of Layout, Layers to select which category of modules to place first (only when not in Blueprint mode)
     const layerOrder = getLayerPlacementCategoryOrder();
     const sortedModules = isBlueprintModeActive() ? planData.modules : sortModulesByLayerCategoryOrder(planData.modules, layerOrder);
-    const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
     const deferredLights = [];
     // Identical materials are shared across the plan (shareModuleMaterials); also used for component swaps
     this.sharedMaterialRegistry = new Map();
@@ -1370,11 +1367,6 @@ export class StationViewer {
         pitch: mod.rotation.pitch,
         roll: mod.rotation.roll
       };
-
-      // Honor the size of the component and do not place module outside current plot size (only with decorators, not in Blueprint mode)
-      if (!isBlueprintModeActive() && getDecoratorSteps().length > 0) {
-        clampModulePositionToPlot(moduleGroup.position, moduleGroup.userData.initialSize, plotConfig);
-      }
 
       this.dressModuleGroup(moduleGroup, mod);
 
@@ -1447,22 +1439,7 @@ export class StationViewer {
     this.restoreFullPlanGrid();
 
     // Upon loading a blueprint (and while Blueprint mode is active), do NOT use any Layout properties for any placement
-    if (!asInBlueprint && isDocks1Present()) {
-      this.processDecorators();
-    } else if (!asInBlueprint) {
-      if (this.activeAlignmentBehavior) {
-        this.applyAlignmentBehavior(this.activeAlignmentBehavior.key, this.activeAlignmentBehavior.name, this.activeAlignmentBehavior.activeEntries);
-      } else if (this.lastLayoutArgs) {
-        this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name);
-      }
-
-      // Insure no bounding box overlaps another component's BB
-      ensureNoBoundingBoxOverlaps(this.modulesGroup.children, plotConfig, {
-        gap: 15,
-        getModuleSize: (m) => this.getModuleInitialSize(m),
-        applyToObjects: true
-      });
-    }
+    if (!asInBlueprint) this.processDecorators();
 
     if (this.isColorized) {
       this.setColorized(true);
@@ -5994,10 +5971,9 @@ export class StationViewer {
    * on the result of the ones above it:
    * - Layers: the order the kinds of module are placed in. With a pattern layout below it, the kinds
    *   it lists are stacked in it, the first at the bottom, and the pattern arranges only the others,
-   *   on top; a pattern above it arranges them all. An anchor uses it wherever it is; on its own,
-   *   category clusters.
-   * - Alignment Anchor: places the modules in layers from that anchor; below a pattern layout, moves
-   *   the station as it stands to the anchor (anchorStation).
+   *   on top; a pattern above it arranges them all. Without a pattern, category clusters.
+   * - Alignment Anchor: moves the station to the anchor as one piece, as it stands or as the Layers or
+   *   the pattern above it lay it out (anchorStation). It never rearranges the modules.
    * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap, Cross Spine, Add Missing Crosses): lays the station out in the middle
    *   of the plot, replacing whatever placement is above it.
    * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode, and
@@ -6013,30 +5989,23 @@ export class StationViewer {
       this.updatePlotBoxViolations();
       return;
     }
-    let placing = null, anchor = null, moveTo = null;
+    let placing = null, moveTo = null;
     for (const step of steps) {
       if (isPatternDecorator(step.decoratorId)) { placing = 'pattern'; moveTo = null; }
-      else if (step.decoratorId === 'alignment-anchor') {
-        if (placing === 'pattern') moveTo = step;
-        else { placing = 'anchor'; anchor = step; }
-      } else if (step.decoratorId !== 'layers' && step.decoratorId !== 'order-of-layout') {
+      else if (step.decoratorId === 'alignment-anchor') moveTo = step;
+      else if (step.decoratorId === 'layers') placing ||= 'clusters';
+      else if (step.decoratorId !== 'order-of-layout') {
         this.applyDisplayPlacementBehavior(step.decoratorId, step.key, step.name);
       }
     }
     console.log(`[StationViewer] Processing decorators in order: ${steps.map(s => s.name).join(' > ')}`);
 
-    // A pattern layout turned the modules; other placements start from the blueprint's rotations
-    if (this.lastLayoutArgs?.key === 'pattern' && placing !== 'pattern') this.restoreBlueprintRotations();
-    this.activeAlignmentBehavior = null;
-    if (placing === 'pattern') {
-      this.applyLayoutBehavior('pattern', 'Station Pattern');
-      if (moveTo) this.anchorStation(moveTo.key);
-    } else if (placing === 'anchor') {
-      this.lastLayoutArgs = { key: 'clusters', name: 'Category Clusters' };
-      this.applyAlignmentBehavior(anchor.key, anchor.name);
-    } else {
-      this.applyLayoutBehavior('clusters', 'Category Clusters');
-    }
+    // A pattern layout turned the modules; the clusters start from the blueprint's rotations
+    if (this.lastLayoutArgs?.key === 'pattern' && placing === 'clusters') this.restoreBlueprintRotations();
+    if (placing === 'pattern') this.applyLayoutBehavior('pattern', 'Station Pattern');
+    else if (placing) this.applyLayoutBehavior('clusters', 'Category Clusters');
+    else this.heldDocks = null;
+    if (moveTo) this.anchorStation(moveTo.key);
   }
 
   /**
@@ -6103,7 +6072,7 @@ export class StationViewer {
         this.applyLayersBehavior(key, val, activeEntries);
         break;
       case 'alignment-anchor':
-        this.applyAlignmentBehavior(key, val, activeEntries);
+        this.processDecorators();
         break;
       case 'display-shading':
         this.applyShadingBehavior(key, val);
@@ -6763,7 +6732,6 @@ export class StationViewer {
 
     if ((key || '').toLowerCase().includes('blueprint')) {
       this.lastLayoutArgs = null;
-      this.activeAlignmentBehavior = null;
       modules.forEach(mod => {
         if (mod.userData && mod.userData.originalPosition) {
           mod.position.copy(mod.userData.originalPosition);
@@ -6868,31 +6836,6 @@ export class StationViewer {
       getModuleSize: (m) => this.getModuleInitialSize(m),
       applyToObjects: true
     });
-  }
-
-  applyAlignmentBehavior(key, name, activeEntries = null) {
-    if (isBlueprintModeActive()) return;
-    const modules = this.modulesGroup.children;
-    if (modules.length === 0) return;
-
-    this.activeAlignmentBehavior = { key, name, activeEntries };
-    this.placeDocksFirst();
-    const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
-    const layerOrder = getLayerPlacementCategoryOrder();
-
-    // Use multiple selections to define start of placement,
-    // place components one at a time honoring bounding box,
-    // and once a layer fills, start a new layer and continue placing
-    calculateLayeredPlacement(this.movableModules(), activeEntries || key, plotConfig, layerOrder, {
-      getModuleSize: (mod) => this.getModuleInitialSize(mod),
-      applyToObjects: true
-    });
-    if (isDocks1Present() && !this.heldDocks) {
-      applyDocksVerticalOrientation(getDocksVerticalOrientation(), this);
-    }
-    // Whatever the docks did, the pier zones end up clear
-    this.settlePierZonesAfterLayout();
-    this.keepHeldDocks();
   }
 
   applyShadingBehavior(key, name) {
