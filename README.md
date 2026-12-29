@@ -109,6 +109,8 @@ The **Layout** panel provides an actionable pipeline architecture where layout r
   2. **Alignment Anchor**: Spatial reference frames (origin, bounding center, ground floor, bilateral X-reflection symmetry, compact core) — strictly allows only one selection.
   3. **Radial Pattern**: Radial Spokes, Helical Twist, Point Symmetry and Below-Dock Ring, measured from the blueprint; these combine.
   4. **Row Pattern**: Linear Rows (keeps a blueprint's own rows) or Fresh Rows (lays the rows out anew).
+  5. **Spinal Tap**: Upright Spine or Lying Spine, the station's structure in the middle and the modules on ribs.
+  6. **Module Levels**: one module type per level around an upright spine of `struct_arg_cross_01`, every module joined to it by an arm of them. *Cross Spine* uses the station's own crosses and leaves the other places open; *Add Missing Crosses* fills those with new ones, which leave again with the layout.
 - **Element Selection via `＋` Dropdown**: Clicking the `＋` on any decorator palette displays a dropdown of its selectable elements. Selecting an element adds **only that single element** into the Actionable Panel (carrying its parent decorator heading and active element badge).
 - **Proactive Conflict Decision & Resolution**: Each added element proactively evaluates conflicts against existing members in the Actionable Panel:
   - **Mutual Exclusivity**: *Order of Layout* and *Alignment Anchor* permit only one active element at a time, and the radial patterns, Linear Rows and Fresh Rows replace each other. Adding an alternate element detects the conflict and automatically replaces the conflicting member.

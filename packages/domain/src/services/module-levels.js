@@ -1,227 +1,253 @@
 /**
  * The Module Levels layout, after the "Stack - Naked" blueprint: every level holds one type of module,
- * the levels in the order the blueprint has the types from the bottom up.
+ * the levels in the order the blueprint has the types, joined by a spine of struct_arg_cross_01.
  *
- * The station's first struct_arg_cross_01 is the separator the levels are built around: it stands between the
- * levels it is between in the blueprint, in a gap as high as itself however close together the rest is.
- * A station without one gets a new one (`info.needsSeparator`; an item with `added` and `separator`), for the
- * origin: it stands in the gap with which the station, that cross at (0, 0, 0), fits the plot best. The caller
- * moves the station so that the separator is at its place (StationViewer.anchorOnSeparator).
+ * The cross (a 400 m cube) connects on all six faces, and the game's connection points are on a 200 m
+ * grid, so everything here is laid out on a grid of crosses:
+ * - The spine: the upright column of crosses through the middle, one of them exactly at the middle
+ *   (0, 0, 0). No other module may stand in the column.
+ * - The arms: on its level, each module has a cross of its own at the end of an arm of crosses from
+ *   the spine, at least one long, which keeps it off the spine and off its neighbours. The module is
+ *   joined to that cross at one of its connection points: on top of it, at its side, or under it.
  *
- * The cross structures (struct_*_cross_01; the Argon one is a 400 m cube) are the separators: every two levels are one
- * cross apart, and so are the modules side by side within a level. The station's own crosses stand in
- * those gaps, first those between the levels (up the tower's axis, touching both), then those within
- * the levels. Gaps without one stay open; `info.missing` tells how many of those between the levels do,
- * and crosses added for them (items with `added` only) go there, changing nothing else. Crosses left over make
- * levels of their own at the bottom.
+ * Levels stand clear above each other where the height allows; else they interlock around the spine
+ * (each type still with its arms at a height of its own), and only in a station too big for that do
+ * types share a height. Piers come first, at the top, and nothing else is put in their docking lanes.
  *
- * What is too tall for one tower goes on in the next, beside it, a cross apart. A station with no room for
- * that has its modules closer together, side by side first. Piers stand past the towers at two sides, pointing
- * outward, at their place in the order: a level between others would have its docking lanes blocked.
+ * The places of the crosses do not depend on how many there are. The station's own fill them from the
+ * middle of the spine outward; `info.missing` tells how many more would complete it, and added ones
+ * (items with `added`) go there. Crosses to spare carry on from the spine's lower end.
  */
-import { middle, longAlong, mountsOf, pierWithMount } from './spine-layout.js';
+import { extent, middle } from './spine-layout.js';
 
-const isSeparator = (it) => /^struct_[a-z]+_cross_01/i.test(it.macro || '');
-/** The gaps to try, as [side by side, between levels] in parts of a cross. */
-const GAPS = [[1, 1], [0.5, 1], [0.25, 1], [0.125, 1], [0.125, 0.5], [0.125, 0.125], [0.125, 0.0625], [0.125, 0.025]];
-/** Those of a station that does not fit with any of them. */
-const TIGHT = [0.125, 0.125];
-/** How much lower, less deep and less wide to try, where the separator would not get to the origin. */
-const SMALLER = [0, 1000, 3000, 6000].flatMap(x => [0, 1000, 3000, 6000].flatMap(z => [0, 250, 500, 1000, 2000, 4000].map(y => [y, z, x]))).slice(1);
+const CELL = 400, HALF = CELL / 2;
+/** How far models may reach into each other: their hulls stand out a little past their connection points. (Not into a docking lane.) */
+const SLACK = 8;
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+export const isSpineCross = (macro) => /^struct_arg_cross_01(_macro)?$/i.test(macro || '');
+
+const turn = (v, yaw) => {
+  const q = ((Math.round(yaw / 90) % 4) + 4) % 4, { x, y, z } = v;
+  return q === 0 ? { x, y, z } : q === 1 ? { x: z, y, z: -x } : q === 2 ? { x: -x, y, z: -z } : { x: -z, y, z: x };
+};
+const turnBox = (b, yaw) => {
+  const p = turn(b.min, yaw), q = turn(b.max, yaw);
+  return { min: { x: Math.min(p.x, q.x), y: p.y, z: Math.min(p.z, q.z) }, max: { x: Math.max(p.x, q.x), y: q.y, z: Math.max(p.z, q.z) } };
+};
+const moveBox = (b, d) => ({ min: { x: b.min.x + d.x, y: b.min.y + d.y, z: b.min.z + d.z }, max: { x: b.max.x + d.x, y: b.max.y + d.y, z: b.max.z + d.z } });
+const hits = (a, b, slack = SLACK) => Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > slack &&
+  Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > slack && Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > slack;
+const cellBox = (i, k, j) => ({ min: { x: i * CELL - HALF, y: k * CELL - HALF, z: j * CELL - HALF }, max: { x: i * CELL + HALF, y: k * CELL + HALF, z: j * CELL + HALF } });
+const id = (i, k, j) => `${i},${k},${j}`;
 
 /**
- * @param {Array<object>} items as placeSpine's (size and centre: the module's real box, unturned)
- * @param {{ maxHeight?: number, maxRadius?: number, room?: object }} [options] room: the plot, { x: [low, high],
- *   y, z } in plan coordinates, for a separator at the origin
- * @returns {Map} poses by item key, as placeStationPattern's. Its `info`: { levels, towers, gap,
- *   separators: { used, gaps }, missing } (gaps: between levels; used: how many of those hold one of the
- *   station's own crosses; missing: how many more would fill them, 0 where the gaps are too small for one).
- *   needsSeparator: the station has no struct_arg_cross_01; separator: the key of the one used.
- *   Added crosses beyond those missing get no pose
+ * The ways a module can be joined to a cross: for each connection point and quarter turn, the face of
+ * the cross it meets, and where the module's origin, box and docking lanes then are from the cross's middle.
  */
-export function placeModuleLevels(items, { maxHeight = 19000, maxRadius = 9500, room = null } = {}) {
-  const piers = items.filter(it => it.isPier);
-  const mountOf = mountsOf(piers, items), mounts = new Set(mountOf.values());
-  const added = items.filter(it => it.added && !it.separator);
-  const crosses = items.filter(it => isSeparator(it) && !added.includes(it) && !mounts.has(it));
-  const separator = [...crosses].sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).find(it => /^struct_arg_cross_01/i.test(it.macro)) || null;
-  if (separator) crosses.unshift(...crosses.splice(crosses.indexOf(separator), 1));
-  // (how wide and how tall the biggest one is)
-  const cross = crosses.length ? Math.max(...crosses.flatMap(it => [it.size.x, it.size.z])) : 400;
-  const crossTall = crosses.length ? Math.max(...crosses.map(it => it.size.y)) : 400;
+function jointsOf(it) {
+  const e = extent(it, 0), o = middle(it, 0);
+  const box = { min: { x: o.x - e.x / 2, y: o.y - e.y / 2, z: o.z - e.z / 2 }, max: { x: o.x + e.x / 2, y: o.y + e.y / 2, z: o.z + e.z / 2 } };
+  const axial = (n) => Math.abs(n.x) + Math.abs(n.y) + Math.abs(n.z) < 1.01 && Math.max(Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)) > 0.99;
+  let snaps = (it.snaps || []).filter(s => axial(s.normal));
+  // (one without known connection points stands on its cross)
+  if (!snaps.length) snaps = [{ position: { x: o.x, y: box.min.y, z: o.z }, normal: { x: 0, y: -1, z: 0 } }];
+  // (hanging under a cross only where there is no other way)
+  if (snaps.some(s => s.normal.y < 0.5)) snaps = snaps.filter(s => s.normal.y < 0.5);
+  const joints = [], seen = new Set();
+  for (const s of snaps) for (const yaw of [0, 90, 180, 270]) {
+    const n = turn(s.normal, yaw), p = turn(s.position, yaw), face = { x: -Math.round(n.x), y: -Math.round(n.y), z: -Math.round(n.z) };
+    const at = { x: face.x * HALF - p.x, y: face.y * HALF - p.y, z: face.z * HALF - p.z };
+    const b = moveBox(turnBox(box, yaw), at), key = JSON.stringify([face, b, it.lanes ? yaw : 0]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    joints.push({ yaw, face, at, box: b, lanes: (it.lanes || []).map(l => moveBox(turnBox(l, yaw), at)) });
+  }
+  return joints;
+}
+
+/**
+ * @param {Array<object>} items as placeSpine's (size and centre: the module's real box, unturned), and in
+ *   plan axes from the module's origin, unturned: snaps, its connection points [{ position, normal }];
+ *   lanes, a pier's docking lanes as boxes [{ min, max }]
+ * @param {{ maxHeight?: number, maxRadius?: number }} [options] the room around the middle: the whole
+ *   height, and how far to each side
+ * @returns {Map} poses by item key, as placeStationPattern's, around the spine's middle cross at
+ *   (0, 0, 0). Its `info`: { exact: true (the poses are already centred), levels: [{ macro, y, count }]
+ *   from the top down, mode ('stacked', 'interlocked' or 'shared'), crosses (places for them), spine
+ *   (those in the column), missing (how many of the places the station's own crosses leave open),
+ *   blockedPiers, unplaced }. Added crosses beyond those missing get no pose
+ */
+export function placeModuleLevels(items, { maxHeight = 19000, maxRadius = 9500 } = {}) {
   const byIndex = (a, b) => (a.index ?? 0) - (b.index ?? 0);
+  const crosses = items.filter(it => isSpineCross(it.macro) && !it.added).sort(byIndex);
+  const added = items.filter(it => it.added);
+  // One kind per module type, from the blueprint's highest down, the piers' first
+  const byMacro = new Map();
+  for (const it of items) if (!it.added && !crosses.includes(it)) byMacro.set(it.macro, [...(byMacro.get(it.macro) || []), it]);
+  const kinds = [...byMacro].map(([macro, of]) => ({ macro, pier: of.some(it => it.isPier), list: of.sort(byIndex), y: of.reduce((t, it) => t + it.position.y, 0) / of.length }))
+    .sort((a, b) => b.pier - a.pier || b.y - a.y || (a.macro < b.macro ? -1 : 1));
+  const joints = new Map(kinds.map(k => [k.macro, jointsOf(k.list[0])]));
+  const tallest = Math.floor(maxHeight / CELL);
 
-  // One kind per module type, from the lowest in the blueprint up
-  const kindsOf = (list) => {
-    const byMacro = new Map();
-    for (const it of list) byMacro.set(it.macro, [...(byMacro.get(it.macro) || []), it]);
-    return [...byMacro].map(([macro, of]) => ({ macro, list: of.sort(byIndex), y: of.reduce((t, it) => t + it.position.y, 0) / of.length }))
-      .sort((a, b) => a.y - b.y || (a.macro < b.macro ? -1 : 1));
+  /** The whole station: how its levels keep apart, how far to the sides its modules may reach, and how many crosses lower each level's arms are, on average, at least. */
+  const build = (mode, reach, step = 1) => {
+    const cells = new Map(), placed = [], lanes = [], levels = [], poses = new Map(), unplaced = [], own = new Set();
+    let blockedPiers = 0, floor = Infinity, top = -Infinity, bottom = Infinity;
+    /** The boxes that could be hit at these heights (all of them, by 400 m slice). */
+    const slices = new Map();
+    const slice = (list, b, what) => { for (let s = Math.floor(b.min.y / CELL); s <= Math.floor(b.max.y / CELL); s++) { const k = `${what}${s}`; if (!slices.has(k)) slices.set(k, []); slices.get(k).push(b); } list.push(b); };
+    const free = (b, what, slack = what === 'lane' ? 0 : SLACK) => { for (let s = Math.floor(b.min.y / CELL); s <= Math.floor(b.max.y / CELL); s++) for (const o of slices.get(`${what}${s}`) || []) if (hits(b, o, slack)) return false; return true; };
+    const inReach = (b, r) => b.min.x >= -r - 1 && b.max.x <= r + 1 && b.min.z >= -r - 1 && b.max.z <= r + 1;
+    /** The crosses of the arm from the spine to (i, j) that are not there yet: along X, then along Z. */
+    const armTo = (i, k, j) => {
+      const list = [];
+      for (let n = 1; n <= Math.abs(i); n++) if (!cells.has(id(Math.sign(i) * n, k, 0))) list.push([Math.sign(i) * n, k, 0]);
+      for (let n = 1; n <= Math.abs(j); n++) if (!cells.has(id(i, k, Math.sign(j) * n))) list.push([i, k, Math.sign(j) * n]);
+      return list;
+    };
+    const column = (b) => ({ min: { x: -HALF, y: b.min.y, z: -HALF }, max: { x: HALF, y: b.max.y, z: HALF } });
+    /** The best place for one module with its arm at height k, or null: the shortest arm, then nearest the spine, then on the emptier side. */
+    const findPlace = (kind, k, r, load, under, mindLanes) => {
+      const most = Math.floor(r / CELL);
+      let shapes = joints.get(kind.macro).filter(q => q.box.max.y - q.box.min.y <= maxHeight);
+      if (under) shapes = shapes.filter(q => q.box.max.y + k * CELL <= floor + SLACK);
+      if (!shapes.length || (under && k * CELL + HALF > floor + SLACK)) return null;
+      for (let d = 1; d <= 2 * most; d++) {
+        let best = null;
+        for (let i = -Math.min(d, most); i <= Math.min(d, most); i++) for (const j of d === Math.abs(i) ? [0] : [d - Math.abs(i), Math.abs(i) - d]) {
+          if (Math.abs(j) > most || own.has(id(i, k, j))) continue;
+          let arm = null;
+          for (const q of shapes) {
+            const at = { x: i * CELL, y: k * CELL, z: j * CELL }, b = moveBox(q.box, at);
+            if (!inReach(b, r)) continue;
+            const far = Math.max(Math.abs(b.min.x), Math.abs(b.max.x)) + Math.max(Math.abs(b.min.z), Math.abs(b.max.z));
+            const side = DIRS.findIndex(([x, z]) => (Math.abs(i) >= Math.abs(j) ? x === Math.sign(i) && !z : z === Math.sign(j) && !x));
+            const score = far + load[side] * 300;
+            if (best && score >= best.score - 0.5) continue;
+            if (hits(b, column(b)) || !free(b, 'module') || !free(b, 'cross') || (mindLanes && !free(b, 'lane'))) continue;
+            arm ??= armTo(i, k, j).map(c => ({ c, b: cellBox(...c) }));
+            if (arm.some(a => hits(a.b, b) || !free(a.b, 'module') || (mindLanes && !free(a.b, 'lane')))) continue;
+            const ways = q.lanes.map(l => moveBox(l, at));
+            if (mindLanes && ways.some(l => hits(l, column(l), 0) || !free(l, 'module', 0) || !free(l, 'cross', 0) || arm.some(a => hits(l, a.b, 0)))) continue;
+            best = { score, q, at, b, arm, ways, side, end: id(i, k, j) };
+          }
+        }
+        if (best) return best;
+      }
+      return null;
+    };
+    const take = (it, p, k) => {
+      if (!cells.has(id(0, k, 0))) { cells.set(id(0, k, 0), [0, k, 0]); slice([], cellBox(0, k, 0), 'cross'); }
+      for (const a of p.arm) { cells.set(id(...a.c), a.c); slice([], a.b, 'cross'); }
+      slice(placed, p.b, 'module'); own.add(p.end);
+      for (const l of p.ways) slice(lanes, l, 'lane');
+      top = Math.max(top, p.b.max.y, k * CELL + HALF); bottom = Math.min(bottom, p.b.min.y, k * CELL - HALF);
+      poses.set(it.key, { x: p.at.x + p.q.at.x, y: p.at.y + p.q.at.y, z: p.at.z + p.q.at.z, yaw: p.q.yaw > 180 ? p.q.yaw - 360 : p.q.yaw, pitch: 0, roll: 0, flexible: false });
+    };
+    let last = 1;
+    for (const kind of kinds) {
+      const queue = [...kind.list];
+      const start = mode === 'shared' ? 0 : last - Math.max(1, Math.round((levels.length + 1) * step) - Math.round(levels.length * step));
+      // (piers may go further out than the rest: their lanes need the room)
+      const r = kind.pier ? maxRadius : reach;
+      for (let k = start; queue.length && k > start - 2 * tallest; k--) {
+        const load = [0, 0, 0, 0];
+        let here = 0;
+        // (interlocked: a height that takes only a few of many is left to the others)
+        const wanted = mode === 'interlocked' && k > start - 6 ? Math.min(queue.length, 4) : 1;
+        const trial = [];
+        const first = findPlace(kind, k, r, load, mode === 'stacked', true);
+        if (!first) continue;
+        if (wanted > 1) {
+          // (how many of them this height has room for, without taking it)
+          let at = first;
+          const saved = { cells: new Map(cells), slices: new Map([...slices].map(([q, l]) => [q, [...l]])), own: new Set(own), placed: placed.length, lanes: lanes.length, top, bottom };
+          while (at && trial.length < wanted) { trial.push(at); take(queue[trial.length - 1], at, k); load[at.side]++; at = findPlace(kind, k, r, load, false, true); }
+          if (trial.length < wanted) {
+            cells.clear(); for (const [q, c] of saved.cells) cells.set(q, c);
+            slices.clear(); for (const [q, l] of saved.slices) slices.set(q, l);
+            own.clear(); for (const q of saved.own) own.add(q);
+            placed.length = saved.placed; lanes.length = saved.lanes; ({ top, bottom } = saved);
+            for (let n = 0; n < trial.length; n++) poses.delete(queue[n].key);
+            continue;
+          }
+          queue.splice(0, trial.length); here = trial.length;
+        } else { take(queue.shift(), first, k); load[first.side]++; here = 1; }
+        while (queue.length) {
+          const p = findPlace(kind, k, r, load, mode === 'stacked', true);
+          if (!p) break;
+          take(queue.shift(), p, k); load[p.side]++; here++;
+        }
+        levels.push({ macro: kind.macro, y: k * CELL, count: here });
+        last = Math.min(last, k);
+        // (the next level starts under everything so far)
+        if (mode === 'stacked') floor = bottom;
+      }
+      for (const it of queue) {
+        // Not even so: a pier with its lane blocked, or a module left to the caller
+        const p = kind.pier ? Array.from({ length: tallest }, (_, n) => start - n).map(k => ({ k, p: findPlace(kind, k, r, [0, 0, 0, 0], false, false) })).find(q => q.p) : null;
+        if (p) { take(it, p.p, p.k); levels.push({ macro: kind.macro, y: p.k * CELL, count: 1 }); last = Math.min(last, p.k); blockedPiers++; } else unplaced.push(it);
+      }
+      if (top - bottom > maxHeight && mode !== 'shared') return null;
+    }
+    // The spine from its lowest arms to its highest, and which of its crosses is the middle one
+    const ks = [...cells.values()].map(c => c[1]);
+    const hi = ks.length ? Math.max(...ks) : 0, lo = ks.length ? Math.min(...ks) : 0;
+    if (!placed.length) { top = HALF; bottom = -HALF; }
+    let mid = Math.max(lo, Math.min(hi, Math.round((top + bottom) / 2 / CELL)));
+    const fitsAt = (m) => top - m * CELL <= maxHeight / 2 + 1 && m * CELL - bottom <= maxHeight / 2 + 1;
+    const other = [mid, mid - 1, mid + 1].find(m => m >= lo && m <= hi && fitsAt(m));
+    mid = other ?? mid;
+    for (let k = lo; k <= hi; k++) if (!cells.has(id(0, k, 0))) { cells.set(id(0, k, 0), [0, k, 0]); slice([], cellBox(0, k, 0), 'cross'); }
+    return { mode, cells, poses, levels, unplaced, blockedPiers, free, lo, hi, mid, top, bottom, fits: other !== undefined && !unplaced.length };
   };
-  const kinds = kindsOf(items.filter(it => !it.isPier && !mounts.has(it) && !added.includes(it) && !crosses.includes(it)));
-  const sides = piers.map((it, i) => {
-    const sign = i % 2 ? -1 : 1, parts = pierWithMount(it, mountOf.get(it), longAlong(it, sign * 90));
-    const lo = (k) => Math.min(...parts.map(q => q.box[k] - q.e[k] / 2)), hi = (k) => Math.max(...parts.map(q => q.box[k] + q.e[k] / 2));
-    return { it, sign, parts, x0: lo('x'), x1: hi('x'), z0: lo('z'), z1: hi('z') };
+
+  let plan = null;
+  const reaches = [3000, 5000, maxRadius].filter((r, i, all) => r <= maxRadius && all.indexOf(r) === i);
+  // (interlocked no more than it takes: the levels as far apart as there is height for)
+  for (const [mode, step] of [['stacked', 1], ['interlocked', 4], ['interlocked', 3], ['interlocked', 2], ['interlocked', 1.75], ['interlocked', 1.5], ['interlocked', 1.25], ['interlocked', 1], ['shared', 1]]) {
+    for (const r of reaches) {
+      const p = build(mode, r, step);
+      if (p?.fits && !(p.blockedPiers && mode !== 'shared')) { plan = p; break; }
+      if (mode === 'shared') plan = !plan || (p && p.unplaced.length < plan.unplaced.length) ? p : plan;
+    }
+    if (plan?.fits) break;
+  }
+
+  const out = new Map(), down = plan.mid * CELL;
+  for (const [key, p] of plan.poses) out.set(key, { ...p, y: p.y - down });
+  // The crosses' places, the spine's first, from the middle outward
+  const places = [...plan.cells.values()].sort((a, b) => {
+    const side = (c) => Math.abs(c[0]) + Math.abs(c[2]);
+    return (side(a) > 0) - (side(b) > 0) || side(a) - side(b) || Math.abs(a[1] - plan.mid) - Math.abs(b[1] - plan.mid) || b[1] - a[1] || a[0] - b[0] || a[2] - b[2];
   });
-  const fullWidth = Math.max(2000, 2 * (maxRadius - Math.max(0, ...sides.map(s => s.x1 - s.x0 + 50)))), fullDepth = 2 * maxRadius;
-  // (how far the levels may reach, and the towers up)
-  let width = fullWidth, depth = fullDepth, highest = maxHeight;
-
-  /** One type's levels (more than one where they do not fit side by side), one module on the axis. */
-  const levelsOf = ({ macro, list, y }, g) => {
-    const sx = Math.max(...list.map(it => it.size.x)), sz = Math.max(...list.map(it => it.size.z)), h = Math.max(...list.map(it => it.size.y));
-    const most = (room, s) => Math.max(1, Math.floor((room + g) / (s + g)));
-    const nx = Math.min(most(width, sx), Math.max(1, Math.round(Math.sqrt(list.length * (sz + g) / (sx + g)))));
-    const per = nx * Math.min(most(depth, sz), Math.ceil(list.length / nx));
-    const levels = [];
-    for (let i = 0; i < list.length; i += per) {
-      const here = list.slice(i, i + per), nz = Math.ceil(here.length / nx), cx = Math.floor((Math.min(nx, here.length) - 1) / 2), cz = Math.floor((nz - 1) / 2);
-      const cells = here.map((it, k) => ({ it, x: (k % nx - cx) * (sx + g), z: (Math.floor(k / nx) - cz) * (sz + g) }));
-      const has = (x, z) => cells.some(c => Math.abs(c.x - x) < 1 && Math.abs(c.z - z) < 1);
-      // the places between neighbours a cross just fits in
-      const slots = g < cross - 1 ? [] : cells.flatMap(c => [
-        ...(has(c.x + sx + g, c.z) ? [{ x: c.x + (sx + g) / 2, z: c.z }] : []), ...(has(c.x, c.z + sz + g) ? [{ x: c.x, z: c.z + (sz + g) / 2 }] : [])
-      ]).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
-      levels.push({
-        macro, y, h, cells, slots,
-        x0: Math.min(...cells.map(c => c.x)) - sx / 2, x1: Math.max(...cells.map(c => c.x)) + sx / 2,
-        z0: Math.min(...cells.map(c => c.z)) - sz / 2, z1: Math.max(...cells.map(c => c.z)) + sz / 2
-      });
+  const count = places.length;
+  if (crosses.length > count) {
+    // More than there are places: on from the spine's lower end, each joined to one before it
+    const seen = new Set(plan.cells.keys()), queue = [[0, plan.lo, 0]];
+    for (let n = 0; n < queue.length && places.length < crosses.length; n++) {
+      const [i, k, j] = queue[n];
+      for (const c of [[i, k - 1, j], ...DIRS.map(([x, z]) => [i + x, k, j + z])]) {
+        const b = cellBox(...c);
+        if (seen.has(id(...c)) || Math.max(Math.abs(b.min.x), Math.abs(b.max.x), Math.abs(b.min.z), Math.abs(b.max.z)) > maxRadius || down - b.min.y > maxHeight / 2 + 1) continue;
+        seen.add(id(...c));
+        if (!plan.free(b, 'module') || !plan.free(b, 'lane')) continue;
+        places.push(c); queue.push(c);
+      }
     }
-    return levels;
-  };
-
-  /** The whole station with these gaps, `spare` crosses in levels of their own. */
-  const build = ([side, up], spare, at0) => {
-    const g = side * cross, v = up * crossTall;
-    const base = spare ? levelsOf({ macro: 'cross', list: crosses.slice(crosses.length - spare), y: -Infinity }, Math.min(g, cross / 8)).map(l => ({ ...l, slots: [] })) : [];
-    const levels = [...base, ...kinds.flatMap(k => levelsOf(k, g))].map((l, id, all) => ({ ...l, id: id - all.length }));
-    const towers = [];
-    for (const level of levels) {
-      let t = towers[towers.length - 1];
-      // (the separator's gap, below level at0, is as high as the separator)
-      let under = level.id === at0 ? Math.max(v, crossTall) : v;
-      if (!t || t.h + under + level.h > highest) { towers.push(t = { levels: [], h: 0, x0: 0, x1: 0, z0: 0, z1: 0 }); under = 0; }
-      t.levels.push({ ...level, at: t.h + under, under });
-      t.h += under + level.h;
-      for (const k of ['x0', 'z0']) t[k] = Math.min(t[k], level[k]);
-      for (const k of ['x1', 'z1']) t[k] = Math.max(t[k], level[k]);
-    }
-    // The towers side by side, in rows where one row is too wide
-    const rows = [];
-    for (const t of towers) {
-      const w = t.x1 - t.x0, d = t.z1 - t.z0;
-      let row = rows[rows.length - 1];
-      if (!row || row.w + g + w > width) rows.push(row = { towers: [], w: -g, d: 0 });
-      row.towers.push(t); row.w += g + w; row.d = Math.max(row.d, d);
-    }
-    const deep = rows.reduce((s, r) => s + r.d + g, -g), wide = Math.max(0, ...rows.map(r => r.w));
-    let z = -deep / 2;
-    for (const r of rows) {
-      let x = -r.w / 2;
-      for (const t of r.towers) { t.x = x - t.x0; t.z = z + r.d / 2 - (t.z0 + t.z1) / 2; x += t.x1 - t.x0 + g; }
-      z += r.d + g;
-    }
-    const at = (t, y, s) => ({ x: t.x + s.x, y, z: t.z + s.z });
-    const gapsAt = towers.flatMap(t => t.levels.slice(1).map(l => ({ ...at(t, l.at - l.under / 2, { x: 0, z: 0 }), id: l.id, level: l, high: l.under })));
-    // (the separator's first)
-    const between = gapsAt.filter(q => q.high >= crossTall - 1).sort((a, b) => (b.id === at0) - (a.id === at0));
-    const within = towers.flatMap(t => t.levels.flatMap(l => l.slots.map(s => at(t, l.at + l.h / 2, s))));
-    // (a cross in a level thinner than itself reaches into the gaps above and below: only where those are free)
-    const places = [...between], clear = (p, q) => Math.abs(p.x - q.x) > cross - 1 || Math.abs(p.z - q.z) > cross - 1 || Math.abs(p.y - q.y) > crossTall - 1;
-    for (const p of within) if (places.length < crosses.length && places.every(q => clear(p, q))) places.push(p);
-    return { g, v, towers, wide, deep: Math.max(0, deep), spare, gapsAt, between, places, fits: wide <= width + 1 && deep <= depth + 1 && towers.every(t => t.h <= maxHeight + 1) };
-  };
-  /** As many crosses in levels of their own as the gaps have no place for. */
-  const settle = (gaps, at0) => {
-    let plan = build(gaps, 0, at0);
-    for (let k = 0; k < 8 && plan.spare + plan.places.length < crosses.length; k++) plan = build(gaps, crosses.length - plan.places.length, at0);
-    if (plan.spare + plan.places.length < crosses.length) return build(gaps, crosses.length, at0);
-    // (the base level brought a gap more: its cross comes out of the base)
-    while (plan.spare > 1) {
-      const fewer = build(gaps, plan.spare - 1, at0);
-      if (fewer.spare + fewer.places.length < crosses.length) break;
-      plan = fewer;
-    }
-    return plan;
-  };
-  /** The gaps the separator may stand in, the best first: its place in the blueprint's order, or, for one at the origin, where the plot has room for the rest. */
-  const gapsFor = (plan) => {
-    const list = plan.gapsAt.filter(q => Number.isFinite(q.level.y));
-    if (!separator.added) {
-      const above = list.filter(q => q.level.y > separator.position.y).map(q => q.id), want = above.length ? Math.min(...above) : 0;
-      return list.map(q => ({ id: q.id, off: Math.abs(q.id - want), mid: 0 })).sort((a, b) => a.off - b.off);
-    }
-    const h = Math.max(...plan.towers.map(t => t.h)), reach = plan.wide / 2 + Math.max(0, ...sides.map(s => s.x1 - s.x0 + 50));
-    const past = (at, lo, hi, k) => room ? Math.max(0, room[k][0] - (lo - at), hi - at - room[k][1]) : 0;
-    return list.map(q => ({ id: q.id, off: past(q.x, -reach, reach, 'x') + past(q.y, 0, h, 'y') + past(q.z, -plan.deep / 2, plan.deep / 2, 'z'), mid: Math.abs(q.y - h / 2) }))
-      .sort((a, b) => a.off - b.off || a.mid - b.mid);
-  };
-  /** The plan with these gaps and the separator in the best gap it can have, and how far off its place that is; null when it can have none. */
-  const around = (gaps, anyway = false) => {
-    const bare = settle(gaps);
-    if (!bare.fits && !anyway) return null;
-    for (const { id } of gapsFor(bare)) {
-      const p = settle(gaps, id);
-      if ((p.fits || anyway) && p.between[0]?.id === id) return { plan: p, off: gapsFor(p).find(q => q.id === id)?.off ?? 0 };
-    }
-    return null;
-  };
-  let plan = null, first = null;
-  for (const gaps of GAPS) {
-    const bare = settle(gaps);
-    if (!bare.fits) continue;
-    first ??= bare;
-    if (!separator || !bare.gapsAt.length) break;
-    let best = around(gaps);
-    // (one for the origin that the plot has no room around: in lower towers or smaller levels it has more)
-    for (const [y, z, x] of separator.added && best?.off > 0.5 ? SMALLER : []) {
-      highest = maxHeight - y; depth = Math.max(2000, fullDepth - z); width = Math.max(2000, fullWidth - x);
-      const other = around(gaps);
-      if (other && other.off < best.off - 0.5) best = other;
-      if (best.off <= 0.5) break;
-    }
-    highest = maxHeight; depth = fullDepth; width = fullWidth;
-    plan = best?.plan || null;
-    if (plan) break;
   }
-  // (more than the plot holds: the separator all the same, and the caller finds room for what is outside)
-  plan ??= first ?? (separator ? around(TIGHT, true)?.plan : null) ?? settle(TIGHT);
-
-  const out = new Map();
-  // (all of it where it belongs, touching: only what does not fit may be moved)
-  const put = (it, x, y, z) => {
+  const missing = Math.max(0, count - crosses.length);
+  [...crosses, ...added.slice(0, missing)].forEach((it, n) => {
+    const c = places[n];
+    if (!c) { plan.unplaced.push(it); return; }
     const o = middle(it, 0);
-    out.set(it.key, { x: x - o.x, y: y - o.y, z: z - o.z, yaw: 0, pitch: 0, roll: 0, flexible: !plan.fits && !isSeparator(it) });
-  };
-  for (const t of plan.towers) for (const l of t.levels) for (const c of l.cells) put(c.it, t.x + c.x, l.at + l.h / 2, t.z + c.z);
-  const free = crosses.slice(0, crosses.length - plan.spare);
-  free.forEach((it, i) => put(it, plan.places[i].x, plan.places[i].y, plan.places[i].z));
-
-  // The added ones in the gaps between the levels that are left
-  const open = plan.between.slice(free.length);
-  added.slice(0, open.length).forEach((it, i) => put(it, open[i].x, open[i].y, open[i].z));
-
-  // The piers of each side next to each other, each at the height its type has in the order
-  const top = Math.max(0, ...plan.towers.map(t => t.h));
-  const heightOf = (it) => {
-    const above = plan.towers.flatMap(t => t.levels).find(l => l.y >= it.position.y);
-    return above ? above.at + above.h / 2 : top;
-  };
-  for (const sign of [1, -1]) {
-    const list = sides.filter(s => s.sign === sign);
-    let z = -(list.reduce((t, s) => t + s.z1 - s.z0 + 50, -50)) / 2;
-    for (const s of list) {
-      const x = sign > 0 ? plan.wide / 2 + 50 - s.x0 : -(plan.wide / 2 + 50) - s.x1, y = heightOf(s.it);
-      for (const q of s.parts) out.set(q.it.key, { x: x + q.d.x, y: y + q.d.y, z: z - s.z0 + q.d.z, ...q.angles, flexible: false, pierSlot: true });
-      z += s.z1 - s.z0 + 50;
-    }
-  }
+    out.set(it.key, { x: c[0] * CELL - o.x, y: (c[1] - plan.mid) * CELL - o.y, z: c[2] * CELL - o.z, yaw: 0, pitch: 0, roll: 0, flexible: false });
+  });
+  // What found no place at all: at the edge, for the caller to put where there is room
+  for (const it of plan.unplaced) out.set(it.key, { x: maxRadius, y: plan.bottom - down, z: 0, yaw: 0, pitch: 0, roll: 0, flexible: true });
   out.info = {
-    levels: plan.towers.reduce((t, w) => t + w.levels.length, 0), towers: plan.towers.length, gap: plan.v, sideGap: plan.g,
-    missing: open.length, needsSeparator: !separator && kinds.length > 0, separator: separator?.key ?? null,
-    separators: { used: Math.min(free.length, plan.between.length), gaps: plan.towers.reduce((t, w) => t + w.levels.length - 1, 0) }
+    exact: true, mode: plan.mode, levels: plan.levels.map(l => ({ ...l, y: l.y - down })), crosses: count,
+    spine: plan.hi - plan.lo + 1, missing, blockedPiers: plan.blockedPiers, unplaced: plan.unplaced.length
   };
   return out;
 }

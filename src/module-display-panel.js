@@ -121,14 +121,14 @@ export const DEFAULT_DISPLAY_VALUES = [
     ]
   },
   {
-    // One type of module per level, in the blueprint's order from the bottom up, the levels and the
-    // modules in them a cross structure apart, around the station's struct_arg_cross_01, or a new one at
-    // the origin (module-levels.js; after the "Stack - Naked" blueprint)
+    // One type of module per level, in the blueprint's order, around an upright spine of
+    // struct_arg_cross_01 through the middle, each module at the end of an arm of them
+    // (module-levels.js; after the "Stack - Naked" blueprint)
     id: 'module-levels',
     name: 'Module Levels',
     checkboxes: [
-      { id: 'levels-cross', name: 'Cross Separated', isDefault: false, checked: false, behaviorKey: 'levels-cross' },
-      // (the same layout, and a new cross in every gap between levels that has none; they go with it)
+      { id: 'levels-cross', name: 'Cross Spine', isDefault: false, checked: false, behaviorKey: 'levels-cross' },
+      // (the same layout, and a new cross in every place that the station has none for; they go with it)
       { id: 'levels-fill', name: 'Add Missing Crosses', isDefault: false, checked: false, behaviorKey: 'levels-fill' }
     ]
   }
@@ -1057,6 +1057,8 @@ export function loadDisplayPanelConfig() {
         stored.name = def.name;
         if (!Array.isArray(stored.checkboxes)) stored.checkboxes = [];
         stored.checkboxes = stored.checkboxes.filter(c => def.checkboxes.some(d => d.id === c.id));
+        // (Module Levels' Cross Spine was Cross Separated)
+        if (id === 'module-levels') for (const c of stored.checkboxes) c.name = def.checkboxes.find(d => d.id === c.id).name;
         for (const cb of def.checkboxes) if (!stored.checkboxes.some(c => c.id === cb.id)) stored.checkboxes.push(JSON.parse(JSON.stringify(cb)));
       }
 
