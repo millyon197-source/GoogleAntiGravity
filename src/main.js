@@ -370,7 +370,7 @@ function refreshAfterPlanModulesChanged({ added, removed }) {
   recalculateMeasurements();
   resetAnimator();
   const n = added || removed;
-  showNotification(`${added ? 'Added' : 'Removed'} ${n} cross structure${n === 1 ? '' : 's'} ${added ? 'to join the levels' : 'the layout had added'}`, 'info');
+  showNotification(`${added ? 'Added' : 'Removed'} ${n} cross structure${n === 1 ? '' : 's'} ${added ? 'to join the modules' : 'that had been added'}`, 'info');
 }
 
 function updateStationStats() {

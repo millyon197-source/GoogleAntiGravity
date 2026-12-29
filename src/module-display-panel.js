@@ -131,17 +131,18 @@ export const DEFAULT_DISPLAY_VALUES = [
     ]
   },
   {
-    // The Cross Spine layout with a new cross in every place that the station has none for; they go
-    // with it. It replaces Cross Spine, and the other way round
+    // New struct_arg_cross_01s that join the modules wherever they stand, moving none of them
+    // (joining-crosses.js); they go with it. Not a layout: it goes with any of them, or with none.
+    // (The ids are from when it was Add Missing Crosses, for what is saved)
     id: 'missing-crosses',
-    name: 'Add Missing Crosses',
+    name: 'Add Structures',
     checkboxes: [
-      { id: 'levels-fill', name: 'Add Missing Crosses', isDefault: false, checked: false, behaviorKey: 'levels-fill' }
+      { id: 'levels-fill', name: 'Add Structures', isDefault: false, checked: false, behaviorKey: 'levels-fill' }
     ]
   }
 ];
 
-/** Cross Spine and Add Missing Crosses were two elements of one decorator, Module Levels: a saved pipeline element as it is now. */
+/** Cross Spine and Add Structures were two elements of one decorator, Module Levels: a saved pipeline element as it is now. */
 const fromModuleLevels = (item) => {
   if (item?.decoratorId !== 'module-levels') return item;
   const def = DEFAULT_DISPLAY_VALUES.find(v => v.checkboxes.some(c => c.id === item.elementId)), cb = def?.checkboxes[0];
@@ -157,9 +158,14 @@ export const REMOVED_DECORATORS = Object.freeze(['layout-mode', 'spacing-offset'
 /** The decorators that allow one element at a time: picking another replaces it. */
 const SINGLE_CHOICE_DECORATORS = Object.freeze(['order-of-layout', 'alignment-anchor']);
 
-/** The decorators whose elements are station layouts: Radial Pattern, Row Pattern, Spinal Tap, Cross Spine and Add Missing Crosses. */
-export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern', 'spinal-tap', 'cross-spine', 'missing-crosses']);
+/** The decorators whose elements are station layouts: Radial Pattern, Row Pattern, Spinal Tap and Cross Spine. */
+export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern', 'spinal-tap', 'cross-spine']);
 export const isPatternDecorator = (decoratorId) => PATTERN_DECORATORS.includes(decoratorId);
+
+/** The decorator that adds crosses to join the modules as they stand: Add Structures. */
+export const ADD_STRUCTURES = 'missing-crosses';
+/** The decorators that do something of their own as soon as they are picked, so Blueprint is switched off for them. */
+const switchesBlueprintOff = (decoratorId) => isPatternDecorator(decoratorId) || decoratorId === ADD_STRUCTURES;
 
 /** Which detected pattern (describeStationPatterns' key) a Radial or Row Pattern element stands for. */
 export function stationPatternKeyOf(elementIdOrKey) {
@@ -174,11 +180,11 @@ export function stationPatternKeyOf(elementIdOrKey) {
 
 /**
  * Which layout a pattern decorator's element belongs to: 'radial' (the four that combine), 'linear'
- * (Linear Rows), 'fresh' (Fresh Rows), 'spine-upright' or 'spine-lying' (Spinal Tap), 'levels' (Cross Spine), 'levels-fill' (Add Missing Crosses). Elements of different layouts replace each other.
+ * (Linear Rows), 'fresh' (Fresh Rows), 'spine-upright' or 'spine-lying' (Spinal Tap), 'levels' (Cross Spine). Elements of different layouts replace each other.
  */
 export function stationPatternLayoutOf(elementIdOrKey) {
   const k = String(elementIdOrKey || '').toLowerCase();
-  if (k.includes('levels')) return k.includes('fill') ? 'levels-fill' : 'levels';
+  if (k.includes('levels')) return 'levels';
   if (k.includes('spine')) return k.includes('lying') ? 'spine-lying' : 'spine-upright';
   if (k.includes('fresh')) return 'fresh';
   if (k.includes('linear')) return 'linear';
@@ -230,8 +236,8 @@ export function loadActionableElements() {
           sanitized.push({ id: `${def.id}:${cb.id}`, decoratorId: def.id, decoratorName: def.name, elementId: cb.id, elementName: cb.name, behaviorKey: cb.behaviorKey, elementIndex: 0 });
           continue;
         }
-        // (saved when Cross Spine and Add Missing Crosses could be together, which added the crosses)
-        if (item.elementId === 'levels-cross' && parsed.some(e => e?.elementId === 'levels-fill')) continue;
+        // (saved when it was Add Missing Crosses)
+        if (item.decoratorId === ADD_STRUCTURES) item.decoratorName = item.elementName = 'Add Structures';
         if (item.decoratorId === 'layers') {
           const catLower = (item.category || '').toLowerCase();
           if (!catLower || seenLayerCats.has(catLower) || !LAYER_CATEGORIES.some(c => c.toLowerCase() === catLower)) {
@@ -334,8 +340,8 @@ export function isDecoratorInPipeline(decoratorId) {
  * 2. Mutual Exclusivity: Order of Layout and Alignment Anchor
  *    only permit one active element at a time; candidate conflicts with and replaces previous member.
  * 3. Layers: a layer of a category already present replaces it.
- * 4. One layout at a time: the radial patterns, Linear Rows, Fresh Rows, the two spines, Cross Spine and
- *    Add Missing Crosses replace each other.
+ * 4. One layout at a time: the radial patterns, Linear Rows, Fresh Rows, the two spines and
+ *    Cross Spine replace each other. (Add Structures is none: it goes with any of them.)
  * 5. Blueprint Exclusivity: Blueprint in Order of Layout conflicts with the pattern layouts.
  */
 export function detectElementConflicts(candidate, existingElements = activeActionableElements) {
@@ -370,7 +376,7 @@ export function detectElementConflicts(candidate, existingElements = activeActio
       }
     }
 
-    // 4. The radial patterns, Linear Rows, Fresh Rows, the spines and the two with crosses are different layouts: they replace each other
+    // 4. The radial patterns, Linear Rows, Fresh Rows, the spines and Cross Spine are different layouts: they replace each other
     if (isPatternDecorator(candidate.decoratorId) && isPatternDecorator(existing.decoratorId) &&
         stationPatternLayoutOf(candidate.elementId) !== stationPatternLayoutOf(existing.elementId)) {
       conflicts.push(existing);
@@ -379,12 +385,12 @@ export function detectElementConflicts(candidate, existingElements = activeActio
 
     // 5. Cross-decorator conflict: Blueprint in order-of-layout conflicts with the pattern layouts
     if (candidate.decoratorId === 'order-of-layout' && (candidate.elementId === 'layout-blueprint' || (candidate.elementName && candidate.elementName.toLowerCase().includes('blueprint')))) {
-      if (isPatternDecorator(existing.decoratorId)) {
+      if (switchesBlueprintOff(existing.decoratorId)) {
         conflicts.push(existing);
         reason = `Blueprint order conflicts with the "${existing.elementName}" layout.`;
       }
     }
-    if (isPatternDecorator(candidate.decoratorId)) {
+    if (switchesBlueprintOff(candidate.decoratorId)) {
       if (existing.decoratorId === 'order-of-layout' && (existing.elementId === 'layout-blueprint' || (existing.elementName && existing.elementName.toLowerCase().includes('blueprint')))) {
         conflicts.push(existing);
         reason = `The "${candidate.elementName}" layout conflicts with Blueprint order.`;
@@ -549,8 +555,8 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
   // Sync checkbox state so internal examination reflects the selection
   examineFiveCheckboxes(decoratorId, elementIndex, true);
 
-  // Picking a layout (a Radial Pattern, Row Pattern, Spinal Tap, Cross Spine or Add Missing Crosses element) switches Blueprint off, which lays it out
-  const leavesBlueprint = isPatternDecorator(decoratorId) && isBlueprintModeActive();
+  // Picking a layout (a Radial Pattern, Row Pattern, Spinal Tap or Cross Spine element) or Add Structures switches Blueprint off, which processes it
+  const leavesBlueprint = switchesBlueprintOff(decoratorId) && isBlueprintModeActive();
   if (leavesBlueprint) {
     setBlueprintModeActive(false, activeViewerInstance);
   }
@@ -1070,14 +1076,18 @@ export function loadDisplayPanelConfig() {
       // A stored configuration from before the Radial Pattern decorator (once Station Pattern) gets it
       // (and the Row Pattern decorator; each with its elements as they are now: the row elements
       // were briefly in it), and named as now: Station Pattern is Radial Pattern
-      for (const id of PATTERN_DECORATORS) {
+      for (const id of [...PATTERN_DECORATORS, ADD_STRUCTURES]) {
         const def = DEFAULT_DISPLAY_VALUES.find(v => v.id === id);
         const stored = parsed.find(v => v.id === id);
         if (!stored) { parsed.push(JSON.parse(JSON.stringify(def))); continue; }
         stored.name = def.name;
         if (!Array.isArray(stored.checkboxes)) stored.checkboxes = [];
         stored.checkboxes = stored.checkboxes.filter(c => def.checkboxes.some(d => d.id === c.id));
-        for (const cb of def.checkboxes) if (!stored.checkboxes.some(c => c.id === cb.id)) stored.checkboxes.push(JSON.parse(JSON.stringify(cb)));
+        for (const cb of def.checkboxes) {
+          const have = stored.checkboxes.find(c => c.id === cb.id);
+          if (!have) stored.checkboxes.push(JSON.parse(JSON.stringify(cb)));
+          else if (id === ADD_STRUCTURES) have.name = cb.name;
+        }
       }
 
       // Ensure Layers row exists in parsed configuration
@@ -1203,8 +1213,8 @@ export function saveDisplayPanelConfig() {
 export function setAllPillsToDefault(displayValuesArray = displayValues) {
   if (!Array.isArray(displayValuesArray)) return;
   displayValuesArray.forEach(row => {
-    // The layouts (Radial Pattern, Row Pattern) have no default: all unchecked
-    if (isPatternDecorator(row.id)) {
+    // The layouts (Radial Pattern, Row Pattern) and Add Structures have no default: all unchecked
+    if (switchesBlueprintOff(row.id)) {
       if (Array.isArray(row.checkboxes)) {
         row.checkboxes.forEach(cb => { cb.checked = false; });
       }

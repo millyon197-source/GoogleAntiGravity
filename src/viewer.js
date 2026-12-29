@@ -84,6 +84,7 @@ import {
   placeModulesAroundDocks,
   isDockOrPierModule,
   getPierClampTunnelShapes,
+  ADD_STRUCTURES,
   orientPierLanesOutward,
   getActiveActionableElements,
   getDecoratorSteps,
@@ -95,6 +96,7 @@ import {
 import { PlotBounds } from '../packages/domain/src/value-objects/plot-bounds.js';
 import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
 import { isSpineCross } from '../packages/domain/src/services/module-levels.js';
+import { placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
 import { placeLayersBlock, splitByLayers } from '../packages/domain/src/services/layers-block.js';
 
 /**
@@ -1485,25 +1487,22 @@ export class StationViewer {
     });
   }
 
-  /**
-   * Whether the layout in use adds crosses: Add Missing Crosses, one for every place in
-   * its spine and arms that the station has none for. Never in Blueprint mode.
-   */
+  /** Whether crosses are to be added: Add Structures is among the decorators. Never in Blueprint mode. */
   wantsAddedCrosses() {
-    return !isBlueprintModeActive() && this.getStationPatternFeatures().fillCrosses;
+    return !isBlueprintModeActive() && getDecoratorSteps().some(s => s.decoratorId === ADD_STRUCTURES);
   }
 
-  /** The crosses Module Levels put in the station. */
+  /** The crosses Add Structures put in the station. */
   addedCrosses() {
     return (this.modulesGroup?.children || []).filter(m => m.userData?.addedCross);
   }
 
   /**
-   * Takes the added crosses out of the station and its plan, all but the first `keep` (addedCrosses' order). They are kept
-   * aside (spareCrosses) for the next time they are wanted.
+   * Takes the added crosses out of the station and its plan. They are kept aside (spareCrosses) for the
+   * next time they are wanted.
    */
-  removeAddedCrosses(keep = 0) {
-    const out = this.addedCrosses().slice(keep);
+  removeAddedCrosses() {
+    const out = this.addedCrosses();
     if (!out.length) return;
     if (out.some(m => m.userData.index === this.selectedModuleIndex || this.selectedModules?.includes(m))) this.deselect();
     const gone = new Set(out.map(m => m.userData.index));
@@ -1514,13 +1513,34 @@ export class StationViewer {
   }
 
   /**
-   * Adds `count` crosses (struct_arg_cross_01) to the station and its plan, then processes the
-   * decorators again, which puts them in their places. One run at a time: what is
-   * still missing after that is added by the run that processing starts. Dropped when another plan is
-   * loaded meanwhile or the crosses are no longer wanted.
+   * Add Structures: joins the station's modules by new crosses (struct_arg_cross_01), as they stand
+   * (placeJoiningCrosses): no module is moved or turned. The crosses stay in the plot and out of every
+   * docking lane.
    */
-  async addCrosses(count) {
-    if (this.addingCrosses || !(count > 0)) return;
+  addStructures() {
+    const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
+    const found = placeJoiningCrosses(this.modulesGroup.children.filter(m => !m.userData?.addedCross).map(m => {
+      const dots = (m.getObjectByName('module_snaps_group')?.children || []).filter(d => d.userData?.isSnapPoint);
+      return {
+        key: m,
+        box: this.getModuleWorldBoundingBox(m),
+        snaps: dots.map(d => ({ position: d.getWorldPosition(new THREE.Vector3()), normal: this.getSnapWorldNormal(m, d) })),
+        lanes: isPierModule(m) ? (getPierClampTunnelShapes(m, pb, this) || []).flatMap(t => t.pieces) : []
+      };
+    }), { min: { x: pb.minX, y: pb.minY, z: pb.minZ }, max: { x: pb.maxX, y: pb.maxY, z: pb.maxZ } });
+    console.log(`[StationViewer] Add Structures: ${found.places.length} crosses join ${found.parts} separate parts (${found.near} of them not quite touching, ${found.apart} out of reach)`);
+    this.structuresFound = found;
+    return this.addCrosses(found.places).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
+  }
+
+  /**
+   * Puts a cross in each of these places (scene coordinates), in the station and its plan. While the
+   * first ones load the decorators may be processed again: the places asked for last count. Dropped when
+   * another plan is loaded meanwhile or the crosses are no longer wanted.
+   */
+  async addCrosses(places) {
+    this.crossPlaces = places;
+    if (this.addingCrosses || !places.length) return;
     this.addingCrosses = true;
     const plan = this.currentPlan, loadId = this.planLoadId;
     const stale = () => this.currentPlan !== plan || this.planLoadId !== loadId;
@@ -1529,7 +1549,7 @@ export class StationViewer {
     try {
       const macro = 'struct_arg_cross_01_macro';
       let next = Math.max(0, ...plan.modules.map(m => m.index || 0), ...(this.spareCrosses || []).map(m => m.userData.index)) + 1;
-      while (ready.length < count) {
+      while (ready.length < this.crossPlaces.length) {
         const spare = this.spareCrosses?.shift();
         if (spare) { ready.push(spare); continue; }
         const mod = { index: next++, macro, connection: '', predecessor: null, position: { x: 0, y: 0, z: 0 }, rotation: { yaw: 0, pitch: 0, roll: 0 } };
@@ -1549,20 +1569,22 @@ export class StationViewer {
       this.addingCrosses = false;
     }
     if (stale()) { for (const m of ready) this.discardUnplacedModuleGroup(m); return; }
-    if (!this.wantsAddedCrosses()) { this.spareCrosses = [...ready, ...(this.spareCrosses || [])]; return; }
-    for (const m of ready) {
+    const used = this.wantsAddedCrosses() ? ready.splice(0, this.crossPlaces.length) : [];
+    this.spareCrosses = [...ready, ...(this.spareCrosses || [])];
+    if (!used.length) return;
+    used.forEach((m, i) => {
+      const p = this.crossPlaces[i];
       this.modulesGroup.add(m);
-      plan.modules.push({ index: m.userData.index, macro: m.userData.macro, connection: '', predecessor: null, added: true, position: { x: 0, y: 0, z: 0 }, rotation: { yaw: 0, pitch: 0, roll: 0 } });
-    }
+      m.rotation.copy(computeModuleGroupRotation(0, 0, 0));
+      m.position.set(p.x, p.y, p.z);
+      m.updateMatrixWorld(true);
+      plan.modules.push({ index: m.userData.index, macro: m.userData.macro, connection: '', predecessor: null, added: true, position: { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(-p.z) || 0 }, rotation: { yaw: 0, pitch: 0, roll: 0 } });
+    });
     if (this.isColorized) this.setColorized(true);
     if (this.wireframeMode) this.toggleWireframe(true);
     this.setBuildProgress(this.currentBuildProgressPercentage);
-    this.processDecorators();
-    for (const m of this.addedCrosses()) {
-      const mod = plan.modules.find(q => q.index === m.userData.index);
-      if (mod) mod.position = { x: Math.round(m.position.x), y: Math.round(m.position.y), z: Math.round(-m.position.z) };
-    }
-    this.onPlanModulesChanged?.({ added: ready.length, removed: 0 });
+    this.updatePlotBoxViolations();
+    this.onPlanModulesChanged?.({ added: used.length, removed: 0 });
     this.renderScene();
   }
 
@@ -5974,15 +5996,18 @@ export class StationViewer {
    *   on top; a pattern above it arranges them all. Without a pattern, category clusters.
    * - Alignment Anchor: moves the station to the anchor as one piece, as it stands or as the Layers or
    *   the pattern above it lay it out (anchorStation). It never rearranges the modules.
-   * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap, Cross Spine, Add Missing Crosses): lays the station out in the middle
+   * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap, Cross Spine): lays the station out in the middle
    *   of the plot, replacing whatever placement is above it.
+   * - Add Structures: once all of these are done, wherever its card is, adds crosses that join the
+   *   modules where they then stand (addStructures). It moves none.
    * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode, and
    * without decorators every module stays where it is (only crosses a layout added leave).
    * With Docks in the Layers, wherever that card is, the docks are placed before all of these, by
    * their own settings, and none of these moves them (placeDocksFirst).
    */
   processDecorators(steps = getDecoratorSteps()) {
-    if (!this.wantsAddedCrosses()) this.removeAddedCrosses();
+    // (the station is arranged and measured without the added crosses; they go in anew at the end)
+    this.removeAddedCrosses();
     if (isBlueprintModeActive() || !this.modulesGroup || this.modulesGroup.children.length === 0) return;
     if (steps.length === 0) {
       this.heldDocks = null;
@@ -5994,7 +6019,7 @@ export class StationViewer {
       if (isPatternDecorator(step.decoratorId)) { placing = 'pattern'; moveTo = null; }
       else if (step.decoratorId === 'alignment-anchor') moveTo = step;
       else if (step.decoratorId === 'layers') placing ||= 'clusters';
-      else if (step.decoratorId !== 'order-of-layout') {
+      else if (step.decoratorId !== 'order-of-layout' && step.decoratorId !== ADD_STRUCTURES) {
         this.applyDisplayPlacementBehavior(step.decoratorId, step.key, step.name);
       }
     }
@@ -6006,6 +6031,8 @@ export class StationViewer {
     else if (placing) this.applyLayoutBehavior('clusters', 'Category Clusters');
     else this.heldDocks = null;
     if (moveTo) this.anchorStation(moveTo.key);
+    if (this.wantsAddedCrosses()) this.addStructures();
+    this.updatePlotBoxViolations();
   }
 
   /**
@@ -6081,8 +6108,10 @@ export class StationViewer {
       case 'row-pattern':
       case 'spinal-tap':
       case 'cross-spine':
-      case 'missing-crosses':
         this.applyLayoutBehavior('pattern', 'Station Pattern');
+        break;
+      case ADD_STRUCTURES:
+        this.processDecorators();
         break;
       default:
         this.applyCustomDisplayBehavior(valueId, key, val);
@@ -6330,8 +6359,7 @@ export class StationViewer {
       linearFresh: keys.some(k => k.includes('fresh')),
       spineUpright: keys.some(k => k.includes('spine-upright')),
       spineLying: keys.some(k => k.includes('spine-lying')),
-      moduleLevels: keys.some(k => k.includes('levels-')),
-      fillCrosses: keys.some(k => k.includes('levels-fill'))
+      moduleLevels: keys.some(k => k.includes('levels-'))
     };
     f.any = f.spokes || f.helix || f.symmetry || f.ring || f.linear || f.linearFresh || f.spineUpright || f.spineLying || f.moduleLevels;
     return f;
@@ -6344,7 +6372,7 @@ export class StationViewer {
    * @returns {object|null}
    */
   getStationPatterns() {
-    // (without the crosses a layout added)
+    // (without the crosses Add Structures put in)
     const mods = (this.modulesGroup?.children || []).filter(m => !m.userData?.addedCross);
     if (mods.length === 0) return null;
     if (this._stationPatterns && this._stationPatterns.plan === this.currentPlan && this._stationPatterns.count === mods.length) return this._stationPatterns.value;
@@ -6406,7 +6434,6 @@ export class StationViewer {
       macro: m.userData?.macro || '',
       category: getModuleCategory(m.userData?.macro || '') || 'structure',
       isPier: isPierModule(m),
-      added: !!m.userData?.addedCross,
       position: { x: op.x, y: op.y, z: -op.z },
       rotation: { yaw: or.yaw || 0, pitch: or.pitch || 0, roll: or.roll || 0 }
     };
@@ -6460,23 +6487,19 @@ export class StationViewer {
   /**
    * Lays the station (all but the docks placed first) out in one space (spacesForPattern's).
    * @returns {{ amiss: number, finish: () => void }} amiss: how many modules are now outside the plot
-   *   or in the docks' space; finish: finds those a place, and adds the crosses still to come
+   *   or in the docks' space; finish: finds those a place
    */
   layPatternIn({ bb, reach }, features, pb) {
     const modules = this.movableModules();
     const patterns = this.getStationPatterns();
     const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
-    const all = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
-    // (added crosses are the pattern's, also with Structure in the Layers)
-    const items = all.filter(it => !it.added);
-    let added = all.filter(it => it.added);
+    const items = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
     const categoryOrder = layersSteerPattern() ? getListedLayerCategories() : [];
-    const { listed, rest: own } = splitByLayers(items, categoryOrder);
+    const { listed, rest } = splitByLayers(items, categoryOrder);
     // Module Levels' spine is made of the struct_arg_cross_01s: with Structure in the Layers they are still its
-    if (features.moduleLevels && own.length) {
-      for (let i = listed.length - 1; i >= 0; i--) if (isSpineCross(listed[i].macro)) own.push(...listed.splice(i, 1));
+    if (features.moduleLevels && rest.length) {
+      for (let i = listed.length - 1; i >= 0; i--) if (isSpineCross(listed[i].macro)) rest.push(...listed.splice(i, 1));
     }
-    let rest = [...own, ...added];
     // The kinds in the Layers first, on the plot's floor; the pattern has the room above them
     const room = { ...bb };
     if (listed.length) {
@@ -6486,12 +6509,7 @@ export class StationViewer {
     // (the spines and levels set the modules' real boxes side by side; many models have theirs off their origin)
     if (features.spineUpright || features.spineLying || features.moduleLevels) for (const it of rest) Object.assign(it, this.moduleBoxUnturned(it.key));
     if (features.moduleLevels) for (const it of rest) Object.assign(it, this.moduleJointsUnturned(it.key));
-    let missing = 0;
-    const lay = (f, within) => {
-      const poses = own.length ? this.layStationPattern(rest, patterns, f, within, reach) : new Map();
-      missing = features.fillCrosses ? poses.info?.missing || 0 : 0;
-      return poses;
-    };
+    const lay = (f, within) => (rest.length ? this.layStationPattern(rest, patterns, f, within, reach) : new Map());
     let poses = lay(features, room);
     // Too tall for the room left: again, that much lower (the blueprint's own rows, which would be
     // kept as they are: as fresh rows)
@@ -6505,14 +6523,8 @@ export class StationViewer {
     const docks = this.heldDocksSpace(pb);
     const inDocks = (b) => docks.some(o => ['x', 'y', 'z'].every(k => Math.min(b.max[k], o.max[k]) - Math.max(b.min[k], o.min[k]) > 0.5));
     const outside = (b) => ['X', 'Y', 'Z'].some(k => b.min[k.toLowerCase()] < pb['min' + k] - 0.5 || b.max[k.toLowerCase()] > pb['max' + k] + 0.5);
-    const laid = modules.filter(m => !added.some(it => it.key === m) || poses.has(m)).map(m => this.getModuleWorldBoundingBox(m));
+    const laid = modules.map(m => this.getModuleWorldBoundingBox(m));
     return { amiss: laid.filter(b => outside(b) || inDocks(b)).length, finish: () => {
-      // (added crosses with no place in the spine any more leave the station)
-      if (added.length > missing) {
-        this.removeAddedCrosses(missing);
-        added = added.slice(0, missing);
-        rest = [...own, ...added];
-      }
       // What a big plan still pushes past the plot (the pattern needs more room than the plot has)
       // comes back just inside the edge, then off whatever it lands on (moveModulesClear: the nearest
       // clear place, out of every pier zone). Those modules leave the pattern; the rest keep it.
@@ -6559,8 +6571,6 @@ export class StationViewer {
       // (nor does one joined to Module Levels' spine move, whose lanes the layout kept clear)
       if (listed.length && !features.moduleLevels) this.stationPatternPiersMoved += this.clearLaidOutPierCorridors(piers.filter(m => !free(m)), bb, { sideways: 0 });
       this.stationPatternJoined = !!poses.info?.exact && !listed.length && !gaveWay && !poses.info.unplaced && !poses.info.blockedPiers;
-      // The crosses still to come
-      if (missing > added.length) this.addCrosses(missing - added.length).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
     } };
   }
 
@@ -6715,12 +6725,12 @@ export class StationViewer {
   }
 
   /**
-   * One layout of the station: 'pattern' (the pipeline's Radial Pattern, Row Pattern, Spinal Tap, Cross Spine or Add Missing Crosses elements),
+   * One layout of the station: 'pattern' (the pipeline's Radial Pattern, Row Pattern, Spinal Tap or Cross Spine elements),
    * 'blueprint' (every module back in its blueprint pose, and no layout kept), or, with neither,
    * the modules clustered by category around the plot's middle, in the Layers order.
    */
   placeLayout(key, name) {
-    if (key !== 'pattern' || !this.wantsAddedCrosses()) this.removeAddedCrosses();
+    this.removeAddedCrosses();
     const modules = this.modulesGroup.children;
     if (modules.length === 0) return;
 

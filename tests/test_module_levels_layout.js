@@ -37,7 +37,7 @@ const shaped = (macro, more) => {
 };
 const mk = (name, y = 0, more = {}) => shaped(`${name}_macro`, { index: ++n, key: n, position: { x: 0, y, z: 0 }, rotation: { yaw: 90, pitch: 0, roll: 90 }, ...more });
 const cross = (more) => mk('struct_arg_cross_01', 0, more);
-/** The station with every place of a cross filled, as "Add Missing Crosses" does it. */
+/** The station with every place of a cross filled, with crosses added for those it lacks. */
 const filled = (items, opt = OPT) => {
   const missing = placeStationPattern(items, null, F, opt).info.missing;
   const all = [...items, ...Array.from({ length: missing }, () => cross({ added: true }))];
@@ -151,30 +151,29 @@ for (const list of [[], [cross()], [cross(), cross(), cross()], [mk('pier_arg_ha
   assert.ok(r.size === list.length && [...r.values()].every(v => [v.x, v.y, v.z, v.yaw].every(Number.isFinite)), 'small and odd stations');
 }
 
-// --- The decorators: Cross Spine and Add Missing Crosses, each on its own ---
-for (const [id, name, element] of [['cross-spine', 'Cross Spine', 'levels-cross'], ['missing-crosses', 'Add Missing Crosses', 'levels-fill']]) {
+// --- The decorators: Cross Spine, a layout, and Add Structures, which goes with any ---
+for (const [id, name, element, layout] of [['cross-spine', 'Cross Spine', 'levels-cross', true], ['missing-crosses', 'Add Structures', 'levels-fill', false]]) {
   const row = DEFAULT_DISPLAY_VALUES.find(v => v.id === id);
   assert.strictEqual(row?.name, name);
-  assert.ok(isPatternDecorator(id), 'a layout of its own: it replaces the other patterns');
+  assert.strictEqual(isPatternDecorator(id), layout, 'whether it is a layout, which replaces the others');
   assert.deepStrictEqual(row.checkboxes.map(c => [c.id, c.name, c.checked]), [[element, name, false]]);
 }
-assert.notStrictEqual(stationPatternLayoutOf('levels-fill'), stationPatternLayoutOf('levels-cross'));
-// One of the two at a time: each replaces the other, in its place, and a list saved with both keeps the one that adds
 const listed = () => getActiveActionableElements().map(e => e.elementId);
 clearActionableElements();
-addActionableElement('cross-spine', 0); addActionableElement('alignment-anchor', 0);
-const anchor = listed()[1];
-addActionableElement('missing-crosses', 0); assert.deepStrictEqual(listed(), ['levels-fill', anchor]);
-const fill = getActiveActionableElements()[0];
-addActionableElement('cross-spine', 0); assert.deepStrictEqual(listed(), ['levels-cross', anchor]);
-const [spine] = getActiveActionableElements();
-// What was saved when they were Module Levels' two elements becomes theirs
+addActionableElement('missing-crosses', 0); addActionableElement('cross-spine', 0);
+assert.deepStrictEqual(listed(), ['levels-fill', 'levels-cross'], 'both together');
+addActionableElement('spinal-tap', 0); assert.deepStrictEqual(listed(), ['levels-fill', 'spine-upright'], 'another layout leaves Add Structures');
+addActionableElement('cross-spine', 0);
+const [fill, spine] = getActiveActionableElements();
+// What was saved when they were Module Levels' two elements, or when it was Add Missing Crosses, becomes theirs
 const old = (e, k) => ({ ...e, id: `module-levels:${e.elementId}`, decoratorId: 'module-levels', decoratorName: 'Module Levels', elementIndex: k });
 const load = (list) => { store.set('x4_actionable_decorator_elements', JSON.stringify(list)); return loadActionableElements(); };
-for (const both of [[spine, fill], [fill, spine], [old(spine, 0), old(fill, 1)]]) assert.deepStrictEqual(load(both).map(e => e.elementId), ['levels-fill']);
-assert.deepStrictEqual(load([old(spine, 0)]), [spine]);
-assert.deepStrictEqual(load([old(fill, 1)]), [fill]);
-store.set('x4_module_display_panel_config', JSON.stringify([...DEFAULT_DISPLAY_VALUES.filter(v => !['cross-spine', 'missing-crosses'].includes(v.id)), { id: 'module-levels', name: 'Module Levels', checkboxes: [{ id: 'levels-cross', name: 'Cross Spine' }] }]));
-assert.deepStrictEqual(loadDisplayPanelConfig().map(v => v.id), DEFAULT_DISPLAY_VALUES.map(v => v.id), 'and so does the palette');
+assert.deepStrictEqual(load([old(spine, 0), old(fill, 1)]), [spine, fill]);
+assert.deepStrictEqual(load([{ ...fill, decoratorName: 'Add Missing Crosses', elementName: 'Add Missing Crosses' }]), [fill]);
+const saved = (list) => { store.set('x4_module_display_panel_config', JSON.stringify(list)); return loadDisplayPanelConfig(); };
+const palette = saved([...DEFAULT_DISPLAY_VALUES.filter(v => v.id !== 'cross-spine').map(v => (v.id === 'missing-crosses' ? { ...v, name: 'Add Missing Crosses', checkboxes: v.checkboxes.map(c => ({ ...c, name: 'Add Missing Crosses' })) } : v)), { id: 'module-levels', name: 'Module Levels', checkboxes: [{ id: 'levels-cross', name: 'Cross Spine' }] }]);
+assert.deepStrictEqual(palette.map(v => v.id).sort(), DEFAULT_DISPLAY_VALUES.map(v => v.id).sort(), 'and so does the palette');
+const row = palette.find(v => v.id === 'missing-crosses');
+assert.deepStrictEqual([row.name, row.checkboxes[0].name], ['Add Structures', 'Add Structures']);
 clearActionableElements();
-console.log('[SUCCESS] Cross Spine and Add Missing Crosses');
+console.log('[SUCCESS] Cross Spine and Add Structures');
