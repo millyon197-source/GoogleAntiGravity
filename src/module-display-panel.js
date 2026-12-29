@@ -4502,14 +4502,12 @@ export function renderPlotPillHeader() {
   titleSpan.textContent = 'Plot';
   pillBtn.appendChild(titleSpan);
 
-  const totalX = plotConfig.x.plus + plotConfig.x.minus;
-  const totalY = plotConfig.y.plus + plotConfig.y.minus;
-  const totalZ = plotConfig.z.plus + plotConfig.z.minus;
+  const summaryText = () => `${['x', 'y', 'z'].map(k => wholePlotAxis(plotConfig[k]).total).join(' × ')} km`;
 
   const summaryBadge = document.createElement('span');
   summaryBadge.className = 'plot-dims-summary';
   summaryBadge.id = 'plot-dims-summary-badge';
-  summaryBadge.textContent = `${totalX} × ${totalY} × ${totalZ} km`;
+  summaryBadge.textContent = summaryText();
   pillBtn.appendChild(summaryBadge);
 
   pillBtn.addEventListener('click', (e) => {
@@ -4617,7 +4615,8 @@ export function renderPlotPillHeader() {
     const axisTotal = document.createElement('span');
     axisTotal.className = 'plot-axis-total';
     axisTotal.id = `plot-${key}-total`;
-    const curTotal = plotConfig[key].plus + plotConfig[key].minus;
+    const shown = wholePlotAxis(plotConfig[key]);
+    const curTotal = shown.total;
     axisTotal.textContent = `${curTotal}/20 km`;
 
     colHeader.appendChild(axisLabel);
@@ -4643,7 +4642,7 @@ export function renderPlotPillHeader() {
     plusInput.min = '0';
     plusInput.max = '20';
     plusInput.step = '1';
-    plusInput.value = String(plotConfig[key].plus);
+    plusInput.value = String(shown.plus);
     plusInput.setAttribute('aria-label', `+${label} extent in km`);
 
     const plusUnit = document.createElement('span');
@@ -4671,7 +4670,7 @@ export function renderPlotPillHeader() {
     minusInput.min = '0';
     minusInput.max = '20';
     minusInput.step = '1';
-    minusInput.value = String(plotConfig[key].minus);
+    minusInput.value = String(shown.minus);
     minusInput.setAttribute('aria-label', `-${label} extent in km`);
 
     const minusUnit = document.createElement('span');
@@ -4697,11 +4696,18 @@ export function renderPlotPillHeader() {
     colEl.appendChild(barWrap);
 
     const handleInput = (changedSign) => {
-      let p = parseFloat(plusInput.value.trim());
-      let m = parseFloat(minusInput.value.trim());
+      let p = Math.round(parseFloat(plusInput.value.trim()));
+      let m = Math.round(parseFloat(minusInput.value.trim()));
 
       if (isNaN(p) || p < 0) p = 0;
       if (isNaN(m) || m < 0) m = 0;
+
+      // Left as shown: the plot keeps its exact division
+      const now = wholePlotAxis(plotConfig[key]);
+      if (p === now.plus && m === now.minus) return;
+      // The side not typed in goes to the whole km that holds what it held
+      if (changedSign === 'plus' && m === now.minus) m = Math.ceil(plotConfig[key].minus);
+      if (changedSign === 'minus' && p === now.plus) p = Math.ceil(plotConfig[key].plus);
 
       if (changedSign === 'plus') {
         if (p > 20) {
@@ -4733,6 +4739,7 @@ export function renderPlotPillHeader() {
 
       plotConfig[key].plus = p;
       plotConfig[key].minus = m;
+      (changedSign === 'plus' ? minusInput : plusInput).value = String(changedSign === 'plus' ? m : p);
 
       const total = p + m;
       axisTotal.textContent = `${total}/20 km`;
@@ -4758,6 +4765,7 @@ export function renderPlotPillHeader() {
         plusInput.value = String(p);
       }
       handleInput('plus');
+      plusInput.value = String(wholePlotAxis(plotConfig[key]).plus);
     });
 
     minusInput.addEventListener('blur', () => {
@@ -4768,6 +4776,7 @@ export function renderPlotPillHeader() {
         minusInput.value = String(m);
       }
       handleInput('minus');
+      minusInput.value = String(wholePlotAxis(plotConfig[key]).minus);
     });
 
     inputsContainer.appendChild(colEl);
@@ -4779,11 +4788,7 @@ export function renderPlotPillHeader() {
   if (typeof window !== 'undefined' && typeof dropdown.getBoundingClientRect === 'function') keepPopupInWindow(dropdown);
 
   function updateSummaryBadges() {
-    const totX = plotConfig.x.plus + plotConfig.x.minus;
-    const totY = plotConfig.y.plus + plotConfig.y.minus;
-    const totZ = plotConfig.z.plus + plotConfig.z.minus;
-    const txt = `${totX} × ${totY} × ${totZ} km`;
-    if (summaryBadge) summaryBadge.textContent = txt;
+    if (summaryBadge) summaryBadge.textContent = summaryText();
   }
 
   toggleInput.addEventListener('change', () => {
@@ -4802,6 +4807,17 @@ export function renderPlotPillHeader() {
       activeViewerInstance.updatePlotBox(plotConfig);
     }
   });
+}
+
+/**
+ * A plot axis as the panel shows it: whole km, the two sides adding up to the total. (The plot itself
+ * may divide its 20 km at a fraction of a km, to hold every module: PlotBounds.fitAxis.)
+ * @param {{ plus: number, minus: number }} axis
+ * @returns {{ plus: number, minus: number, total: number }}
+ */
+export function wholePlotAxis({ plus, minus }) {
+  const total = Math.round(plus + minus), p = Math.min(total, Math.round(plus));
+  return { plus: p, minus: total - p, total };
 }
 
 /**

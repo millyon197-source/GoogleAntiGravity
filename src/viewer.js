@@ -5808,7 +5808,7 @@ export class StationViewer {
       this.floatingHudTimeout = null;
     }
 
-    hud.textContent = `X: ${totalX}, Y: ${totalY}, Z: ${totalZ}`;
+    hud.textContent = `X: ${Math.round(totalX)}, Y: ${Math.round(totalY)}, Z: ${Math.round(totalZ)}`;
     hud.style.display = 'block';
     hud.classList.remove('hidden');
 
