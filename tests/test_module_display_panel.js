@@ -92,7 +92,7 @@ if (examRenamed.behaviorValue !== 'Custom Anchor') {
 }
 
 // 4. Test applying the examined value as a behavior to a mock viewer with FIT trigger
-console.log('\n--- Testing Behavior Application to Viewer with FIT Trigger ---');
+console.log('\n--- Testing Behavior Application to Viewer without moving the view ---');
 let appliedBehavior = null;
 let fitTriggered = false;
 const mockViewer = {
@@ -106,14 +106,14 @@ const mockViewer = {
   }
 };
 
-applyModuleDisplayBehavior(examRenamed.valueId, examRenamed.behaviorValue, examRenamed.behaviorKey, mockViewer, true);
+applyModuleDisplayBehavior(examRenamed.valueId, examRenamed.behaviorValue, examRenamed.behaviorKey, mockViewer);
 if (!appliedBehavior || appliedBehavior.behaviorValue !== 'Custom Anchor') {
   throw new Error('Viewer did not receive examined behavior value');
 }
-if (!fitTriggered) {
-  throw new Error('fitCameraToStation was not triggered after selecting checkbox in Layout');
+if (fitTriggered) {
+  throw new Error('fitCameraToStation was triggered by a Layout change: the view must stay');
 }
-console.log('Verified: FIT triggered for center on station after selecting checkbox in Layout.');
+console.log('Verified: the view stays where it is after a Layout change.');
 
 // 5. Test reverting back to default (Checkbox 0)
 console.log('\nSelecting Checkbox 0 (Default)...');

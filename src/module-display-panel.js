@@ -561,10 +561,8 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
   }
 
   // Apply behavior to viewer
-  if (leavesBlueprint) {
-    triggerFitForCenterOnStation(activeViewerInstance);
-  } else if (activeViewerInstance) {
-    applyModuleDisplayBehavior(decoratorId, cb.name, candidate.behaviorKey, activeViewerInstance, true);
+  if (!leavesBlueprint && activeViewerInstance) {
+    applyModuleDisplayBehavior(decoratorId, cb.name, candidate.behaviorKey, activeViewerInstance);
   }
 
   activeDropdownDecoratorId = null;
@@ -588,7 +586,7 @@ export function removeActionableElement(idOrElementId) {
     if (activeViewerInstance) {
       if (removed.decoratorId === 'alignment-anchor') activeViewerInstance.activeAlignmentBehavior = null;
       const layerOrder = getLayerPlacementCategoryOrder();
-      applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance, true);
+      applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance);
     }
 
     if (typeof document !== 'undefined') {
@@ -647,7 +645,7 @@ export function moveActionableElement(id, direction) {
 
   if (activeViewerInstance) {
     const layerOrder = getLayerPlacementCategoryOrder();
-    applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance, true);
+    applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance);
   }
 
   if (typeof document !== 'undefined') {
@@ -682,7 +680,7 @@ export function reorderActionableElement(draggedId, targetIndex) {
 
   if (activeViewerInstance) {
     const layerOrder = getLayerPlacementCategoryOrder();
-    applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance, true);
+    applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance);
   }
 
   if (typeof document !== 'undefined') {
@@ -725,7 +723,7 @@ export function reorderLayerPosition(draggedId, targetLayerIndex) {
 
   if (activeViewerInstance) {
     const layerOrder = getLayerPlacementCategoryOrder();
-    applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance, true);
+    applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance);
   }
 
   if (typeof document !== 'undefined') {
@@ -760,7 +758,7 @@ export function removeDecoratorFromPipeline(decoratorId) {
   refreshLayerNumbers();
   saveActionableElements(activeActionableElements);
   if (activeViewerInstance) {
-    applyModuleDisplayBehavior('layers', getLayerPlacementCategoryOrder().join(' > '), 'layer-reorder', activeViewerInstance, true);
+    applyModuleDisplayBehavior('layers', getLayerPlacementCategoryOrder().join(' > '), 'layer-reorder', activeViewerInstance);
   }
   if (typeof document !== 'undefined') {
     renderDisplayPanel();
@@ -1772,7 +1770,7 @@ export function swapLayerCheckboxCategory(targetCheckboxIndex, newCategory) {
   // Apply behavior to viewer
   const result = examineFiveCheckboxes('layers', targetCheckboxIndex, true);
   if (result && activeViewerInstance) {
-    applyModuleDisplayBehavior(result.valueId, result.behaviorValue, result.behaviorKey, activeViewerInstance, true, result.checkedEntries);
+    applyModuleDisplayBehavior(result.valueId, result.behaviorValue, result.behaviorKey, activeViewerInstance, result.checkedEntries);
   }
 
   renderDisplayPanel();
@@ -4321,31 +4319,10 @@ export function addCustomDisplayValue(valueName = null) {
 }
 
 /**
- * Trigger FIT for center on station (matching the FIT button on main display).
+ * Apply the non-default examined value as a behavior for module placement and display. The view stays
+ * where the user has it: only the FIT button moves it to the station.
  */
-export function triggerFitForCenterOnStation(viewer = activeViewerInstance) {
-  const targetViewer = viewer || activeViewerInstance;
-  if (!targetViewer) return;
-
-  // Visual pulse on the FIT button in the main screen toolbar
-  if (typeof document !== 'undefined') {
-    const btnFit = document.getElementById('view-fit');
-    if (btnFit) {
-      btnFit.classList.add('active');
-      setTimeout(() => btnFit.classList.remove('active'), 350);
-    }
-  }
-
-  // Camera center and framing on the station
-  if (typeof targetViewer.fitCameraToStation === 'function') {
-    targetViewer.fitCameraToStation();
-  }
-}
-
-/**
- * Apply the non-default examined value as a behavior for module placement and display.
- */
-export function applyModuleDisplayBehavior(valueId, behaviorValue, behaviorKey, viewer = null, triggerFit = false, activeEntries = null) {
+export function applyModuleDisplayBehavior(valueId, behaviorValue, behaviorKey, viewer = null, activeEntries = null) {
   const targetViewer = viewer || activeViewerInstance;
   if (!targetViewer) {
     console.warn('[DisplayPanel] No active viewer instance to apply display behavior:', behaviorValue);
@@ -4367,11 +4344,6 @@ export function applyModuleDisplayBehavior(valueId, behaviorValue, behaviorKey, 
     targetViewer.processDecorators();
   } else if (typeof targetViewer.applyDisplayPlacementBehavior === 'function') {
     targetViewer.applyDisplayPlacementBehavior(valueId, behaviorKey, behaviorValue, activeEntries);
-  }
-
-  // After selecting any checkbox in Layout, trigger FIT for center on station
-  if (triggerFit) {
-    triggerFitForCenterOnStation(targetViewer);
   }
 
   // Update DOM active status badges in panel
@@ -4984,7 +4956,7 @@ export function createActionableElementCard(item, activeIndex, totalActive) {
       saveActionableElements(activeActionableElements);
       if (activeViewerInstance) {
         const layerOrder = getLayerPlacementCategoryOrder();
-        applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance, true);
+        applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance);
       }
       renderDisplayPanel();
     });
@@ -5431,7 +5403,7 @@ export function createUnifiedLayersCard(allLayers, activeIndex) {
       saveActionableElements(activeActionableElements);
       if (activeViewerInstance) {
         const layerOrder = getLayerPlacementCategoryOrder();
-        applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance, true);
+        applyModuleDisplayBehavior('layers', layerOrder.join(' > '), 'layer-reorder', activeViewerInstance);
       }
       renderDisplayPanel();
     });
