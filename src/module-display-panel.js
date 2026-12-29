@@ -124,27 +124,41 @@ export const DEFAULT_DISPLAY_VALUES = [
     // One type of module per level, in the blueprint's order, around an upright spine of
     // struct_arg_cross_01 through the middle, each module at the end of an arm of them
     // (module-levels.js; after the "Stack - Naked" blueprint)
-    id: 'module-levels',
-    name: 'Module Levels',
+    id: 'cross-spine',
+    name: 'Cross Spine',
     checkboxes: [
-      { id: 'levels-cross', name: 'Cross Spine', isDefault: false, checked: false, behaviorKey: 'levels-cross' },
-      // (instead of Cross Spine: the same layout, and a new cross in every place that the station has none for; they go with it)
+      { id: 'levels-cross', name: 'Cross Spine', isDefault: false, checked: false, behaviorKey: 'levels-cross' }
+    ]
+  },
+  {
+    // The Cross Spine layout with a new cross in every place that the station has none for; they go
+    // with it. It replaces Cross Spine, and the other way round
+    id: 'missing-crosses',
+    name: 'Add Missing Crosses',
+    checkboxes: [
       { id: 'levels-fill', name: 'Add Missing Crosses', isDefault: false, checked: false, behaviorKey: 'levels-fill' }
     ]
   }
 ];
 
+/** Cross Spine and Add Missing Crosses were two elements of one decorator, Module Levels: a saved pipeline element as it is now. */
+const fromModuleLevels = (item) => {
+  if (item?.decoratorId !== 'module-levels') return item;
+  const def = DEFAULT_DISPLAY_VALUES.find(v => v.checkboxes.some(c => c.id === item.elementId)), cb = def?.checkboxes[0];
+  return def && { id: `${def.id}:${cb.id}`, decoratorId: def.id, decoratorName: def.name, elementId: cb.id, elementName: cb.name, behaviorKey: cb.behaviorKey, elementIndex: 0 };
+};
+
 /** Whether a saved row or pipeline element is a Spinal Tap the user made with "+ Value", before it was built in. */
 const isCustomSpinalTap = (id, name) => String(id || '').startsWith('val-custom-') && String(name || '').trim().toLowerCase() === 'spinal tap';
 
 /** Decorators the palette once had: dropped from saved configurations and saved pipelines. */
-export const REMOVED_DECORATORS = Object.freeze(['layout-mode', 'spacing-offset', 'module-scope']);
+export const REMOVED_DECORATORS = Object.freeze(['layout-mode', 'spacing-offset', 'module-scope', 'module-levels']);
 
 /** The decorators that allow one element at a time: picking another replaces it. */
-const SINGLE_CHOICE_DECORATORS = Object.freeze(['order-of-layout', 'alignment-anchor', 'module-levels']);
+const SINGLE_CHOICE_DECORATORS = Object.freeze(['order-of-layout', 'alignment-anchor']);
 
-/** The decorators whose elements are station layouts: Radial Pattern, Row Pattern, Spinal Tap and Module Levels. */
-export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern', 'spinal-tap', 'module-levels']);
+/** The decorators whose elements are station layouts: Radial Pattern, Row Pattern, Spinal Tap, Cross Spine and Add Missing Crosses. */
+export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern', 'spinal-tap', 'cross-spine', 'missing-crosses']);
 export const isPatternDecorator = (decoratorId) => PATTERN_DECORATORS.includes(decoratorId);
 
 /** Which detected pattern (describeStationPatterns' key) a Radial or Row Pattern element stands for. */
@@ -160,11 +174,11 @@ export function stationPatternKeyOf(elementIdOrKey) {
 
 /**
  * Which layout a pattern decorator's element belongs to: 'radial' (the four that combine), 'linear'
- * (Linear Rows), 'fresh' (Fresh Rows), 'spine-upright' or 'spine-lying' (Spinal Tap), 'levels' (Module Levels). Elements of different layouts replace each other.
+ * (Linear Rows), 'fresh' (Fresh Rows), 'spine-upright' or 'spine-lying' (Spinal Tap), 'levels' (Cross Spine), 'levels-fill' (Add Missing Crosses). Elements of different layouts replace each other.
  */
 export function stationPatternLayoutOf(elementIdOrKey) {
   const k = String(elementIdOrKey || '').toLowerCase();
-  if (k.includes('levels')) return 'levels';
+  if (k.includes('levels')) return k.includes('fill') ? 'levels-fill' : 'levels';
   if (k.includes('spine')) return k.includes('lying') ? 'spine-lying' : 'spine-upright';
   if (k.includes('fresh')) return 'fresh';
   if (k.includes('linear')) return 'linear';
@@ -201,8 +215,9 @@ export function loadActionableElements() {
   try {
     const raw = localStorage.getItem(ACTIONABLE_ELEMENTS_STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    let parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
+      parsed = parsed.map(fromModuleLevels);
       const seenSingleDecorators = new Set();
       const seenLayerCats = new Set();
       const sanitized = [];
@@ -215,6 +230,8 @@ export function loadActionableElements() {
           sanitized.push({ id: `${def.id}:${cb.id}`, decoratorId: def.id, decoratorName: def.name, elementId: cb.id, elementName: cb.name, behaviorKey: cb.behaviorKey, elementIndex: 0 });
           continue;
         }
+        // (saved when Cross Spine and Add Missing Crosses could be together, which added the crosses)
+        if (item.elementId === 'levels-cross' && parsed.some(e => e?.elementId === 'levels-fill')) continue;
         if (item.decoratorId === 'layers') {
           const catLower = (item.category || '').toLowerCase();
           if (!catLower || seenLayerCats.has(catLower) || !LAYER_CATEGORIES.some(c => c.toLowerCase() === catLower)) {
@@ -222,8 +239,6 @@ export function loadActionableElements() {
           }
           seenLayerCats.add(catLower);
         } else if (SINGLE_CHOICE_DECORATORS.includes(item.decoratorId)) {
-          // (saved when Module Levels' two could be together, which added the crosses)
-          if (item.elementId === 'levels-cross' && parsed.some(e => e?.elementId === 'levels-fill')) continue;
           if (seenSingleDecorators.has(item.decoratorId)) {
             continue;
           }
@@ -316,10 +331,11 @@ export function isDecoratorInPipeline(decoratorId) {
  *
  * Conflict rules:
  * 1. Duplicate: The same element is already present.
- * 2. Mutual Exclusivity: Order of Layout, Alignment Anchor and Module Levels
+ * 2. Mutual Exclusivity: Order of Layout and Alignment Anchor
  *    only permit one active element at a time; candidate conflicts with and replaces previous member.
  * 3. Layers: a layer of a category already present replaces it.
- * 4. One layout at a time: the radial patterns, Linear Rows and Fresh Rows replace each other.
+ * 4. One layout at a time: the radial patterns, Linear Rows, Fresh Rows, the two spines, Cross Spine and
+ *    Add Missing Crosses replace each other.
  * 5. Blueprint Exclusivity: Blueprint in Order of Layout conflicts with the pattern layouts.
  */
 export function detectElementConflicts(candidate, existingElements = activeActionableElements) {
@@ -354,7 +370,7 @@ export function detectElementConflicts(candidate, existingElements = activeActio
       }
     }
 
-    // 4. The radial patterns, Linear Rows, Fresh Rows and the two spines are different layouts: they replace each other
+    // 4. The radial patterns, Linear Rows, Fresh Rows, the spines and the two with crosses are different layouts: they replace each other
     if (isPatternDecorator(candidate.decoratorId) && isPatternDecorator(existing.decoratorId) &&
         stationPatternLayoutOf(candidate.elementId) !== stationPatternLayoutOf(existing.elementId)) {
       conflicts.push(existing);
@@ -533,7 +549,7 @@ export function addActionableElement(decoratorId, elementIndex = 0, targetPositi
   // Sync checkbox state so internal examination reflects the selection
   examineFiveCheckboxes(decoratorId, elementIndex, true);
 
-  // Picking a layout (a Radial Pattern, Row Pattern, Spinal Tap or Module Levels element) switches Blueprint off, which lays it out
+  // Picking a layout (a Radial Pattern, Row Pattern, Spinal Tap, Cross Spine or Add Missing Crosses element) switches Blueprint off, which lays it out
   const leavesBlueprint = isPatternDecorator(decoratorId) && isBlueprintModeActive();
   if (leavesBlueprint) {
     setBlueprintModeActive(false, activeViewerInstance);
@@ -1062,8 +1078,6 @@ export function loadDisplayPanelConfig() {
         stored.name = def.name;
         if (!Array.isArray(stored.checkboxes)) stored.checkboxes = [];
         stored.checkboxes = stored.checkboxes.filter(c => def.checkboxes.some(d => d.id === c.id));
-        // (Module Levels' Cross Spine was Cross Separated)
-        if (id === 'module-levels') for (const c of stored.checkboxes) c.name = def.checkboxes.find(d => d.id === c.id).name;
         for (const cb of def.checkboxes) if (!stored.checkboxes.some(c => c.id === cb.id)) stored.checkboxes.push(JSON.parse(JSON.stringify(cb)));
       }
 

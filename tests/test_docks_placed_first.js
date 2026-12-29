@@ -50,7 +50,7 @@ const check = (what) => {
 };
 
 const A = { origin: 0, ground: 1, center: 2, mirror: 3 };
-const others = [['station-pattern', 0], ['row-pattern', 0], ['row-pattern', 1], ['spinal-tap', 0], ['spinal-tap', 1], ['module-levels', 0], ...Object.values(A).map(k => ['alignment-anchor', k])];
+const others = [['station-pattern', 0], ['row-pattern', 0], ['row-pattern', 1], ['spinal-tap', 0], ['spinal-tap', 1], ['cross-spine', 0], ...Object.values(A).map(k => ['alignment-anchor', k])];
 for (const vertical of ['top', 'center', 'bottom']) {
   panel.setDocksVerticalOrientation(vertical, {});
   list(['layers', 'docks']); v.processDecorators();
@@ -82,7 +82,7 @@ assert.ok(lowest() < before - 100 && Math.abs(lowest() + 10000) < 1, 'the rest g
 // Perimeter options are the docks' own too
 panel.setDocksPerimeterSelections(['spread'], {});
 list(['layers', 'docks']); v.processDecorators(); const spread = docksAt();
-list(['layers', 'docks'], ['module-levels', 0], ['alignment-anchor', A.origin]); v.processDecorators();
+list(['layers', 'docks'], ['cross-spine', 0], ['alignment-anchor', A.origin]); v.processDecorators();
 assert.strictEqual(docksAt(), spread, 'Spread docks stay spread'); check('spread');
 panel.setDocksPerimeterSelections([], {});
 

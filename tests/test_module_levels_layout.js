@@ -11,7 +11,7 @@ import { placeStationPattern } from '../packages/domain/src/services/station-pat
 // (a browser's storage, for the saved list)
 const store = new Map();
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) } });
-const { DEFAULT_DISPLAY_VALUES, isPatternDecorator, stationPatternLayoutOf, addActionableElement, clearActionableElements, getActiveActionableElements, loadActionableElements } = await import('../src/module-display-panel.js');
+const { DEFAULT_DISPLAY_VALUES, isPatternDecorator, stationPatternLayoutOf, loadDisplayPanelConfig, addActionableElement, clearActionableElements, getActiveActionableElements, loadActionableElements } = await import('../src/module-display-panel.js');
 
 const F = { moduleLevels: true }, OPT = { maxHeight: 19900, maxRadius: 9500 };
 const isCross = (it) => /^struct_arg_cross_01/.test(it.macro);
@@ -151,26 +151,30 @@ for (const list of [[], [cross()], [cross(), cross(), cross()], [mk('pier_arg_ha
   assert.ok(r.size === list.length && [...r.values()].every(v => [v.x, v.y, v.z, v.yaw].every(Number.isFinite)), 'small and odd stations');
 }
 
-// --- The decorator ---
-const row = DEFAULT_DISPLAY_VALUES.find(v => v.id === 'module-levels');
-assert.strictEqual(row?.name, 'Module Levels');
-assert.ok(isPatternDecorator('module-levels'));
-assert.deepStrictEqual(row.checkboxes.map(c => c.name), ['Cross Spine', 'Add Missing Crosses']);
-assert.ok(row.checkboxes.every(c => !c.checked), 'adding crosses is a choice');
-assert.strictEqual(stationPatternLayoutOf('levels-fill'), stationPatternLayoutOf('levels-cross'), 'the same layout');
-assert.strictEqual(stationPatternLayoutOf('levels-cross'), 'levels', 'a layout of its own: it replaces the other patterns');
+// --- The decorators: Cross Spine and Add Missing Crosses, each on its own ---
+for (const [id, name, element] of [['cross-spine', 'Cross Spine', 'levels-cross'], ['missing-crosses', 'Add Missing Crosses', 'levels-fill']]) {
+  const row = DEFAULT_DISPLAY_VALUES.find(v => v.id === id);
+  assert.strictEqual(row?.name, name);
+  assert.ok(isPatternDecorator(id), 'a layout of its own: it replaces the other patterns');
+  assert.deepStrictEqual(row.checkboxes.map(c => [c.id, c.name, c.checked]), [[element, name, false]]);
+}
+assert.notStrictEqual(stationPatternLayoutOf('levels-fill'), stationPatternLayoutOf('levels-cross'));
 // One of the two at a time: each replaces the other, in its place, and a list saved with both keeps the one that adds
 const listed = () => getActiveActionableElements().map(e => e.elementId);
 clearActionableElements();
-addActionableElement('module-levels', 0); addActionableElement('alignment-anchor', 0);
+addActionableElement('cross-spine', 0); addActionableElement('alignment-anchor', 0);
 const anchor = listed()[1];
-addActionableElement('module-levels', 1); assert.deepStrictEqual(listed(), ['levels-fill', anchor]);
+addActionableElement('missing-crosses', 0); assert.deepStrictEqual(listed(), ['levels-fill', anchor]);
 const fill = getActiveActionableElements()[0];
-addActionableElement('module-levels', 0); assert.deepStrictEqual(listed(), ['levels-cross', anchor]);
+addActionableElement('cross-spine', 0); assert.deepStrictEqual(listed(), ['levels-cross', anchor]);
 const [spine] = getActiveActionableElements();
-for (const both of [[spine, fill], [fill, spine]]) {
-  store.set('x4_actionable_decorator_elements', JSON.stringify(both));
-  assert.deepStrictEqual(loadActionableElements().map(e => e.elementId), ['levels-fill']);
-}
+// What was saved when they were Module Levels' two elements becomes theirs
+const old = (e, k) => ({ ...e, id: `module-levels:${e.elementId}`, decoratorId: 'module-levels', decoratorName: 'Module Levels', elementIndex: k });
+const load = (list) => { store.set('x4_actionable_decorator_elements', JSON.stringify(list)); return loadActionableElements(); };
+for (const both of [[spine, fill], [fill, spine], [old(spine, 0), old(fill, 1)]]) assert.deepStrictEqual(load(both).map(e => e.elementId), ['levels-fill']);
+assert.deepStrictEqual(load([old(spine, 0)]), [spine]);
+assert.deepStrictEqual(load([old(fill, 1)]), [fill]);
+store.set('x4_module_display_panel_config', JSON.stringify([...DEFAULT_DISPLAY_VALUES.filter(v => !['cross-spine', 'missing-crosses'].includes(v.id)), { id: 'module-levels', name: 'Module Levels', checkboxes: [{ id: 'levels-cross', name: 'Cross Spine' }] }]));
+assert.deepStrictEqual(loadDisplayPanelConfig().map(v => v.id), DEFAULT_DISPLAY_VALUES.map(v => v.id), 'and so does the palette');
 clearActionableElements();
-console.log('[SUCCESS] Module Levels');
+console.log('[SUCCESS] Cross Spine and Add Missing Crosses');

@@ -1508,7 +1508,7 @@ export class StationViewer {
   }
 
   /**
-   * Whether the layout in use adds crosses: Module Levels with "Add Missing Crosses", one for every place in
+   * Whether the layout in use adds crosses: Add Missing Crosses, one for every place in
    * its spine and arms that the station has none for. Never in Blueprint mode.
    */
   wantsAddedCrosses() {
@@ -5997,7 +5997,7 @@ export class StationViewer {
    *   category clusters.
    * - Alignment Anchor: places the modules in layers from that anchor; below a pattern layout, moves
    *   the station as it stands to the anchor (anchorStation).
-   * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap, Module Levels): lays the station out in the middle
+   * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap, Cross Spine, Add Missing Crosses): lays the station out in the middle
    *   of the plot, replacing whatever placement is above it.
    * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode.
    * With Docks in the Layers, wherever that card is, the docks are placed before all of these, by
@@ -6104,7 +6104,8 @@ export class StationViewer {
       case 'station-pattern':
       case 'row-pattern':
       case 'spinal-tap':
-      case 'module-levels':
+      case 'cross-spine':
+      case 'missing-crosses':
         this.applyLayoutBehavior('pattern', 'Station Pattern');
         break;
       default:
@@ -6737,7 +6738,7 @@ export class StationViewer {
   }
 
   /**
-   * One layout of the station: 'pattern' (the pipeline's Radial Pattern, Row Pattern, Spinal Tap or Module Levels elements),
+   * One layout of the station: 'pattern' (the pipeline's Radial Pattern, Row Pattern, Spinal Tap, Cross Spine or Add Missing Crosses elements),
    * 'blueprint' (every module back in its blueprint pose, and no layout kept), or, with neither,
    * the modules clustered by category around the plot's middle, in the Layers order.
    */

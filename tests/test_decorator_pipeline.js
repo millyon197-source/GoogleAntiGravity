@@ -109,7 +109,7 @@ assert.deepStrictEqual(getActiveActionableElements().filter(e => e.decoratorId =
   assert.deepStrictEqual(loadActionableElements().map(e => e.decoratorId), ['alignment-anchor'], 'a saved pipeline loses them');
   const old = JSON.parse(JSON.stringify(DEFAULT_DISPLAY_VALUES)).filter(v => v.id !== 'layers');
   mockStorage.x4_module_display_panel_config = JSON.stringify([...removed.map(id => ({ id, name: id, checkboxes: [{ id: 'x', name: 'X', checked: true }] })), ...old]);
-  assert.deepStrictEqual(loadDisplayPanelConfig().map(v => v.id), ['layers', 'alignment-anchor', 'station-pattern', 'row-pattern', 'spinal-tap', 'module-levels'], 'a saved configuration loses them');
+  assert.deepStrictEqual(loadDisplayPanelConfig().map(v => v.id), ['layers', 'alignment-anchor', 'station-pattern', 'row-pattern', 'spinal-tap', 'cross-spine', 'missing-crosses'], 'a saved configuration loses them');
   for (const [k, v] of [[ACTIONABLE_ELEMENTS_STORAGE_KEY, savedPipeline], ['x4_module_display_panel_config', savedConfig]]) { if (v === undefined) delete mockStorage[k]; else mockStorage[k] = v; }
   console.log('✓ Layout Mode, Spacing & Offset and Module Scope are gone, also from saved settings');
 }
