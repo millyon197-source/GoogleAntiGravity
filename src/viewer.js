@@ -1371,8 +1371,8 @@ export class StationViewer {
         roll: mod.rotation.roll
       };
 
-      // Honor the size of the component and do not place module outside current plot size (only if not in Blueprint mode)
-      if (!isBlueprintModeActive()) {
+      // Honor the size of the component and do not place module outside current plot size (only with decorators, not in Blueprint mode)
+      if (!isBlueprintModeActive() && getDecoratorSteps().length > 0) {
         clampModulePositionToPlot(moduleGroup.position, moduleGroup.userData.initialSize, plotConfig);
       }
 
@@ -1438,17 +1438,18 @@ export class StationViewer {
     }
 
     // The blueprint's plot (the default one, or the one saved for it) contains all its modules
-    if (isBlueprintModeActive()) this.growPlotToModules();
+    // (as without decorators, when they too stay as the blueprint has them)
+    const asInBlueprint = isBlueprintModeActive() || getDecoratorSteps().length === 0;
+    if (asInBlueprint) this.growPlotToModules();
 
     // Auto-center camera to fit the loaded station bounds
     this.fitCameraToStation();
     this.restoreFullPlanGrid();
 
     // Upon loading a blueprint (and while Blueprint mode is active), do NOT use any Layout properties for any placement
-    if (!isBlueprintModeActive() && isDocks1Present()) {
+    if (!asInBlueprint && isDocks1Present()) {
       this.processDecorators();
-    } else if (!isBlueprintModeActive()) {
-
+    } else if (!asInBlueprint) {
       if (this.activeAlignmentBehavior) {
         this.applyAlignmentBehavior(this.activeAlignmentBehavior.key, this.activeAlignmentBehavior.name, this.activeAlignmentBehavior.activeEntries);
       } else if (this.lastLayoutArgs) {
@@ -5999,13 +6000,19 @@ export class StationViewer {
    *   the station as it stands to the anchor (anchorStation).
    * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap, Cross Spine, Add Missing Crosses): lays the station out in the middle
    *   of the plot, replacing whatever placement is above it.
-   * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode.
+   * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode, and
+   * without decorators every module stays where it is (only crosses a layout added leave).
    * With Docks in the Layers, wherever that card is, the docks are placed before all of these, by
    * their own settings, and none of these moves them (placeDocksFirst).
    */
   processDecorators(steps = getDecoratorSteps()) {
     if (!this.wantsAddedCrosses()) this.removeAddedCrosses();
     if (isBlueprintModeActive() || !this.modulesGroup || this.modulesGroup.children.length === 0) return;
+    if (steps.length === 0) {
+      this.heldDocks = null;
+      this.updatePlotBoxViolations();
+      return;
+    }
     let placing = null, anchor = null, moveTo = null;
     for (const step of steps) {
       if (isPatternDecorator(step.decoratorId)) { placing = 'pattern'; moveTo = null; }
@@ -6119,6 +6126,7 @@ export class StationViewer {
       this.applyLayoutBehavior('blueprint', 'Blueprint');
       return;
     }
+    if (getDecoratorSteps().length === 0) return;
     if (this.lastLayoutArgs && !this.lastLayoutArgs.key.includes('blueprint')) {
       this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name);
     } else {
@@ -6908,6 +6916,7 @@ export class StationViewer {
     console.log(`[StationViewer] Layers behavior: "${name}" (${key})`);
     if (this.modulesGroup.children.length === 0) return;
     this.highlightLayer(key, name);
+    if (getDecoratorSteps().length === 0) return;
 
     // When Layers order or behavior changes, re-apply active layout to place modules in updated Layers category order
     if (this.lastLayoutArgs) {
@@ -7116,33 +7125,14 @@ export class StationViewer {
     this.applyPlotBoxVisibility();
     this.updatePlotBoxViolations();
 
-    // In Blueprint mode, perform NO placement logic (no re-align, no re-layout, no clamping, no overlap shifts)
-    if (isBlueprintModeActive()) {
+    // In Blueprint mode, or without decorators, perform NO placement logic (no re-align, no re-layout, no clamping, no overlap shifts)
+    if (isBlueprintModeActive() || getDecoratorSteps().length === 0) {
       this.renderScene();
       return;
     }
 
-    // The Actionable Decorators, in order, for the updated plot size; without any:
-    // if alignment anchor is active, re-align modules
-    if (getDecoratorSteps().length > 0 && this.modulesGroup) {
-      this.processDecorators();
-    } else if (this.activeAlignmentBehavior) {
-      this.applyAlignmentBehavior(this.activeAlignmentBehavior.key, this.activeAlignmentBehavior.name, this.activeAlignmentBehavior.activeEntries);
-    } else if (this.lastLayoutArgs) {
-      // Re-apply active layout to keep modules constrained inside updated plot box
-      this.applyLayoutBehavior(this.lastLayoutArgs.key, this.lastLayoutArgs.name);
-    } else if (this.modulesGroup && this.modulesGroup.children.length > 0) {
-      // Clamp all placed modules honoring their component size so none protrude outside plot boundaries
-      this.modulesGroup.children.forEach(mod => {
-        const s = this.getModuleInitialSize(mod);
-        clampModulePositionToPlot(mod.position, s, plotConfig);
-      });
-      ensureNoBoundingBoxOverlaps(this.modulesGroup.children, plotConfig, {
-        gap: 15,
-        getModuleSize: (m) => this.getModuleInitialSize(m),
-        applyToObjects: true
-      });
-    }
+    // The Actionable Decorators, in order, for the updated plot size
+    this.processDecorators();
 
     // Immediately redisplay the main display
     this.renderScene();

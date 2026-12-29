@@ -107,7 +107,8 @@ function assertInside(v, label) {
 
 // 2. Docks vertical orientation
 panel.clearActionableElements?.();
-panel.addActionableElement({ id: 'layers:docks', decoratorId: 'layers', category: 'docks', layerNumber: 1, elementName: 'Docks-1' });
+panel.addActionableElement('layers', 0);
+assert.ok(panel.isDocks1Present());
 for (const orient of ['top', 'center', 'bottom']) {
   const v = makeViewer();
   panel.applyDocksVerticalOrientation(orient, v);

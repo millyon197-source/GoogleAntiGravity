@@ -126,7 +126,7 @@ The **Layout** panel provides an actionable pipeline architecture where layout r
   - Actionable cards, handles, and layer items feature a tactile hand cursor (`cursor: grab` 🖐️), switching to grabbing (`cursor: grabbing` ✊) on drag.
   - Dragging a layer element over other elements renders glowing cyan placement indicator lines (`.drag-placement-top` / `.drag-placement-bottom`) identifying exact drop insertion position.
 - **Carried Headings & Organization**: When added to the active pipeline, each decorator retains its distinct parent title heading, glowing state dot, drag handle (`⠿`), progression up/down buttons (`▲`/`▼`), and removal controls (`✕`). For Layer elements, each item includes an inline category selector and evaluation tier badge (`#1`, `#2`, etc.).
-- **Ordered Execution**: The top-to-bottom sequence of active elements in the panel determines how the procedural layout synthesis evolves.
+- **Ordered Execution**: The top-to-bottom sequence of active elements in the panel determines how the procedural layout synthesis evolves. With no active elements, no module moves: not when *Blueprint* is unticked, the last element is removed, the plot is resized or a station is loaded.
 
 ## 📂 Project Structure
 

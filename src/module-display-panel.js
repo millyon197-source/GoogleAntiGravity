@@ -738,6 +738,8 @@ export function clearActionableElements() {
   activeActionableElements = [];
   refreshLayerNumbers();
   saveActionableElements(activeActionableElements);
+  // (no module moves; crosses a layout added leave)
+  if (typeof activeViewerInstance?.processDecorators === 'function') activeViewerInstance.processDecorators();
   if (typeof document !== 'undefined') {
     renderDisplayPanel();
   }
@@ -1318,17 +1320,8 @@ export function setBlueprintModeActive(active, viewer = null) {
     }
   } else {
     if (targetViewer && typeof targetViewer.applyLayoutBehavior === 'function') {
-      // The Actionable panel's decorators, in order; without any the last layout, else the modules
-      // clustered by category
-      if (activeActionableElements.length > 0 && typeof targetViewer.processDecorators === 'function') {
-        targetViewer.processDecorators();
-      } else if (activeActionableElements.some(e => isPatternDecorator(e.decoratorId))) {
-        targetViewer.applyLayoutBehavior('pattern', 'Station Pattern');
-      } else if (targetViewer.lastLayoutArgs && !targetViewer.lastLayoutArgs.key.includes('blueprint')) {
-        targetViewer.applyLayoutBehavior(targetViewer.lastLayoutArgs.key, targetViewer.lastLayoutArgs.name);
-      } else {
-        targetViewer.applyLayoutBehavior('clusters', 'Category Clusters');
-      }
+      // The Actionable panel's decorators, in order; without any the modules stay as they are
+      if (typeof targetViewer.processDecorators === 'function') targetViewer.processDecorators();
       if (!targetViewer.planLoading && typeof targetViewer.renderScene === 'function') {
         targetViewer.renderScene();
       }
@@ -4338,7 +4331,8 @@ export function applyModuleDisplayBehavior(valueId, behaviorValue, behaviorKey, 
   }
 
   // A decorator in the Actionable panel: the whole panel is processed, top to bottom
-  const listed = activeActionableElements.some(e => e.decoratorId === valueId || behaviorKey === 'layer-reorder');
+  // (also after the last one is taken out: then no module moves)
+  const listed = behaviorKey === 'layer-reorder' || activeActionableElements.some(e => e.decoratorId === valueId);
   if (listed && typeof targetViewer.processDecorators === 'function') {
     if (valueId === 'layers' && behaviorKey !== 'layer-reorder') targetViewer.highlightLayer(behaviorKey, behaviorValue);
     targetViewer.processDecorators();

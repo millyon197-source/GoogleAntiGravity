@@ -9,6 +9,8 @@ import {
   isBlueprintModeActive,
   setBlueprintModeActive,
   addActionableElement,
+  getDecoratorSteps,
+  isPatternDecorator,
   clearActionableElements,
   examineFiveCheckboxes,
   applyModuleDisplayBehavior
@@ -62,6 +64,9 @@ const mockViewer = {
   },
   applyLayoutBehavior(key, name) {
     lastPlacementMode = { key, name };
+  },
+  processDecorators() {
+    if (getDecoratorSteps().some(s => isPatternDecorator(s.decoratorId))) this.applyLayoutBehavior('pattern');
   },
   fitCameraToStation() {},
   renderScene() {}
