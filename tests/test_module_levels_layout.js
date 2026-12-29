@@ -7,7 +7,11 @@ import fs from 'node:fs';
 import { parseConstructionPlan } from '../packages/adapter-xml/src/index.js';
 import { getModuleCategory, isPierHarbor } from '../packages/catalog/src/modules.js';
 import { placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
-import { DEFAULT_DISPLAY_VALUES, isPatternDecorator, stationPatternLayoutOf } from '../src/module-display-panel.js';
+
+// (a browser's storage, for the saved list)
+const store = new Map();
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) } });
+const { DEFAULT_DISPLAY_VALUES, isPatternDecorator, stationPatternLayoutOf, addActionableElement, clearActionableElements, getActiveActionableElements, loadActionableElements } = await import('../src/module-display-panel.js');
 
 const F = { moduleLevels: true }, OPT = { maxHeight: 19900, maxRadius: 9500 };
 const isCross = (it) => /^struct_arg_cross_01/.test(it.macro);
@@ -153,6 +157,20 @@ assert.strictEqual(row?.name, 'Module Levels');
 assert.ok(isPatternDecorator('module-levels'));
 assert.deepStrictEqual(row.checkboxes.map(c => c.name), ['Cross Spine', 'Add Missing Crosses']);
 assert.ok(row.checkboxes.every(c => !c.checked), 'adding crosses is a choice');
-assert.strictEqual(stationPatternLayoutOf('levels-fill'), stationPatternLayoutOf('levels-cross'), 'the two go together');
+assert.strictEqual(stationPatternLayoutOf('levels-fill'), stationPatternLayoutOf('levels-cross'), 'the same layout');
 assert.strictEqual(stationPatternLayoutOf('levels-cross'), 'levels', 'a layout of its own: it replaces the other patterns');
+// One of the two at a time: each replaces the other, in its place, and a list saved with both keeps the one that adds
+const listed = () => getActiveActionableElements().map(e => e.elementId);
+clearActionableElements();
+addActionableElement('module-levels', 0); addActionableElement('alignment-anchor', 0);
+const anchor = listed()[1];
+addActionableElement('module-levels', 1); assert.deepStrictEqual(listed(), ['levels-fill', anchor]);
+const fill = getActiveActionableElements()[0];
+addActionableElement('module-levels', 0); assert.deepStrictEqual(listed(), ['levels-cross', anchor]);
+const [spine] = getActiveActionableElements();
+for (const both of [[spine, fill], [fill, spine]]) {
+  store.set('x4_actionable_decorator_elements', JSON.stringify(both));
+  assert.deepStrictEqual(loadActionableElements().map(e => e.elementId), ['levels-fill']);
+}
+clearActionableElements();
 console.log('[SUCCESS] Module Levels');

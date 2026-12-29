@@ -128,7 +128,7 @@ export const DEFAULT_DISPLAY_VALUES = [
     name: 'Module Levels',
     checkboxes: [
       { id: 'levels-cross', name: 'Cross Spine', isDefault: false, checked: false, behaviorKey: 'levels-cross' },
-      // (the same layout, and a new cross in every place that the station has none for; they go with it)
+      // (instead of Cross Spine: the same layout, and a new cross in every place that the station has none for; they go with it)
       { id: 'levels-fill', name: 'Add Missing Crosses', isDefault: false, checked: false, behaviorKey: 'levels-fill' }
     ]
   }
@@ -139,6 +139,9 @@ const isCustomSpinalTap = (id, name) => String(id || '').startsWith('val-custom-
 
 /** Decorators the palette once had: dropped from saved configurations and saved pipelines. */
 export const REMOVED_DECORATORS = Object.freeze(['layout-mode', 'spacing-offset', 'module-scope']);
+
+/** The decorators that allow one element at a time: picking another replaces it. */
+const SINGLE_CHOICE_DECORATORS = Object.freeze(['order-of-layout', 'alignment-anchor', 'module-levels']);
 
 /** The decorators whose elements are station layouts: Radial Pattern, Row Pattern, Spinal Tap and Module Levels. */
 export const PATTERN_DECORATORS = Object.freeze(['station-pattern', 'row-pattern', 'spinal-tap', 'module-levels']);
@@ -218,7 +221,9 @@ export function loadActionableElements() {
             continue;
           }
           seenLayerCats.add(catLower);
-        } else if (['order-of-layout', 'alignment-anchor'].includes(item.decoratorId)) {
+        } else if (SINGLE_CHOICE_DECORATORS.includes(item.decoratorId)) {
+          // (saved when Module Levels' two could be together, which added the crosses)
+          if (item.elementId === 'levels-cross' && parsed.some(e => e?.elementId === 'levels-fill')) continue;
           if (seenSingleDecorators.has(item.decoratorId)) {
             continue;
           }
@@ -311,7 +316,7 @@ export function isDecoratorInPipeline(decoratorId) {
  *
  * Conflict rules:
  * 1. Duplicate: The same element is already present.
- * 2. Mutual Exclusivity: Order of Layout and Alignment Anchor
+ * 2. Mutual Exclusivity: Order of Layout, Alignment Anchor and Module Levels
  *    only permit one active element at a time; candidate conflicts with and replaces previous member.
  * 3. Layers: a layer of a category already present replaces it.
  * 4. One layout at a time: the radial patterns, Linear Rows and Fresh Rows replace each other.
@@ -332,7 +337,7 @@ export function detectElementConflicts(candidate, existingElements = activeActio
     }
 
     // 2. Mutual exclusivity within the same decorator:
-    if (['order-of-layout', 'alignment-anchor'].includes(candidate.decoratorId)) {
+    if (SINGLE_CHOICE_DECORATORS.includes(candidate.decoratorId)) {
       if (existing.decoratorId === candidate.decoratorId) {
         conflicts.push(existing);
         reason = `Conflicts with existing ${existing.decoratorName} selection "${existing.elementName}".`;
