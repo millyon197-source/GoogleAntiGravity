@@ -105,7 +105,7 @@ The **Layout** panel provides an actionable pipeline architecture where layout r
 
 - **Empty State Baseline**: The actionable panel starts empty at first (`0 Active`), ready to be populated.
 - **Decorator Palette / Tray**: Top drawer featuring chips for the layout decorators:
-  1. **Layers**: Module category stacking order (Docks, Storage, Production, Habitats, Defense, Structure).
+  1. **Layers**: Module category stacking order (Docks, Storage, Production, Habitats, Defense, Structure). With *Docks* among them, the docks are placed before anything else, by their own Vertical and Perimeter settings, wherever the Layers card is; no other decorator moves them, and the rest of the station is arranged around them and their piers' lanes.
   2. **Alignment Anchor**: Spatial reference frames (origin, bounding center, ground floor, bilateral X-reflection symmetry, compact core) — strictly allows only one selection.
   3. **Radial Pattern**: Radial Spokes, Helical Twist, Point Symmetry and Below-Dock Ring, measured from the blueprint; these combine.
   4. **Row Pattern**: Linear Rows (keeps a blueprint's own rows) or Fresh Rows (lays the rows out anew).

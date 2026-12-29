@@ -1887,6 +1887,7 @@ export function setDocksVerticalOrientation(val, viewer = null) {
   }
   const v = viewer || activeViewerInstance || (typeof window !== 'undefined' ? window.viewer : null);
   if (v) {
+    if (replaceStationAroundDocks(v)) return;
     const perimeterSelections = getDocksPerimeterSelections();
     if (perimeterSelections.size > 0) {
       applyDocksPerimeterPlacement(perimeterSelections, v);
@@ -1897,6 +1898,18 @@ export function setDocksVerticalOrientation(val, viewer = null) {
       v.applyAlignmentBehavior(v.activeAlignmentBehavior.key, v.activeAlignmentBehavior.name, v.activeAlignmentBehavior.activeEntries);
     }
   }
+}
+
+/**
+ * With Docks in the Layers, a change of its Vertical or Perimeter settings places the docks anew and
+ * then the rest around them, by the decorators there are (StationViewer.processDecorators).
+ * @returns {boolean} whether it did; if not, the docks alone are for the caller to place
+ */
+function replaceStationAroundDocks(v) {
+  if (isBlueprintModeActive() || !isDocks1Present() || typeof v?.processDecorators !== 'function') return false;
+  v.processDecorators();
+  if (typeof v.renderScene === 'function') v.renderScene();
+  return true;
 }
 
 export const DOCKS_PERIMETER_STORAGE_KEY = 'x4_docks_perimeter_selections';
@@ -1935,7 +1948,7 @@ export function setDocksPerimeterSelections(selections, viewer = null) {
     localStorage.setItem(DOCKS_PERIMETER_STORAGE_KEY, JSON.stringify(valid));
   }
   const v = viewer || activeViewerInstance || (typeof window !== 'undefined' ? window.viewer : null);
-  if (v) {
+  if (v && !replaceStationAroundDocks(v)) {
     applyDocksPerimeterPlacement(currentDocksPerimeterSelections, v);
   }
 }
@@ -1950,7 +1963,7 @@ export function clearDocksPerimeterSelections(viewer = null) {
     localStorage.removeItem(DOCKS_PERIMETER_STORAGE_KEY);
   }
   const v = viewer || activeViewerInstance || (typeof window !== 'undefined' ? window.viewer : null);
-  if (v) {
+  if (v && !replaceStationAroundDocks(v)) {
     applyDocksPerimeterPlacement(new Set(), v);
   }
 }
@@ -3038,18 +3051,24 @@ const shiftedBox = (b, d) => ({
  * @param {{ gap?: number }} [options]
  * @returns {object|null} the offset moved by, or null (nothing in the way, or no move found)
  */
-export function moveModulesClear(members, modules, plotBounds, viewer = null, { gap = 15 } = {}) {
+export function moveModulesClear(members, modules, plotBounds, viewer = null, { gap = 15, known = new Map() } = {}) {
   const pb = plotBounds;
+  // `known`: each module's box and pier's zones, worked out once for a caller moving many modules
+  // that passes the same map every time (and moves nothing itself in between)
+  const spaceOf = (m) => {
+    if (!known.has(m)) known.set(m, { box: moduleWorldBox(m, viewer), zones: isPierModule(m) ? getPierProngCorridors(m, pb, viewer) : [] });
+    return known.get(m);
+  };
   const memberSet = new Set(members);
   const visible = (modules || []).filter(m => m && m.visible !== false);
   const inside = (b) => b.min.x >= pb.minX - 1e-6 && b.max.x <= pb.maxX + 1e-6 &&
     b.min.y >= pb.minY - 1e-6 && b.max.y <= pb.maxY + 1e-6 &&
     b.min.z >= pb.minZ - 1e-6 && b.max.z <= pb.maxZ + 1e-6;
-  const boxes = members.map(m => moduleWorldBox(m, viewer));
+  const boxes = members.map(m => spaceOf(m).box);
   // (a pier's zones and box are no obstacle to its own mount: isPierMount)
   const obstacles = [
-    ...visible.filter(o => isPierModule(o) && !memberSet.has(o)).flatMap(p => getPierProngCorridors(p, pb, viewer).map(box => ({ box, margin: 0, pier: p }))),
-    ...visible.filter(o => !memberSet.has(o)).map(o => ({ box: moduleWorldBox(o, viewer), margin: gap, pier: isPierModule(o) ? o : null }))
+    ...visible.filter(o => isPierModule(o) && !memberSet.has(o)).flatMap(p => spaceOf(p).zones.map(box => ({ box, margin: 0, pier: p }))),
+    ...visible.filter(o => !memberSet.has(o)).map(o => ({ box: spaceOf(o).box, margin: gap, pier: isPierModule(o) ? o : null }))
   ];
   // What each member would run into at offset d: [member index, obstacle box]
   const hitsAt = (d) => {
@@ -3063,6 +3082,10 @@ export function moveModulesClear(members, modules, plotBounds, viewer = null, { 
     });
     return hit;
   };
+  const isFree = (d) => boxes.every((b, i) => {
+    const nb = shiftedBox(b, d);
+    return !obstacles.some(o => boxesIntersect(nb, o.box, o.margin) && !(o.pier && isPierMount(members[i], o.pier, viewer)));
+  });
   const zero = { x: 0, y: 0, z: 0 };
   const blocking = hitsAt(zero);
   if (blocking.length === 0) return null;
@@ -3101,10 +3124,11 @@ export function moveModulesClear(members, modules, plotBounds, viewer = null, { 
     const ds = [];
     for (const x of [c.x, ...along(pb.minX, pb.maxX)]) for (const y of [c.y, ...along(pb.minY, pb.maxY)]) for (const z of [c.z, ...along(pb.minZ, pb.maxZ)]) ds.push({ x: x - c.x, y: y - c.y, z: z - c.z });
     ds.sort((a, b) => (a.x * a.x + a.y * a.y + a.z * a.z) - (b.x * b.x + b.y * b.y + b.z * b.z));
-    move = ds.find(d => boxes.every(b => inside(shiftedBox(b, d))) && hitsAt(d).length === 0) || null;
+    move = ds.find(d => boxes.every(b => inside(shiftedBox(b, d))) && isFree(d)) || null;
   }
   if (!move) return null;
   for (const m of members) {
+    known.delete(m);
     translateModule(m, move.x, move.y, move.z);
     syncPlanPosition(m, viewer);
   }
@@ -4089,7 +4113,7 @@ export function createPerimeterMultiSelectGroup(idPrefix, viewer = null) {
           localStorage.removeItem(DOCKS_PERIMETER_STORAGE_KEY);
         }
         updateToggleText();
-        applyDocksPerimeterPlacement(activeSelections, v);
+        if (!replaceStationAroundDocks(v)) applyDocksPerimeterPlacement(activeSelections, v);
       } else {
         if (cb.checked) {
           activeSelections.add(opt);
@@ -4102,7 +4126,7 @@ export function createPerimeterMultiSelectGroup(idPrefix, viewer = null) {
           localStorage.setItem(DOCKS_PERIMETER_STORAGE_KEY, JSON.stringify(Array.from(activeSelections)));
         }
         updateToggleText();
-        applyDocksPerimeterPlacement(activeSelections, v);
+        if (!replaceStationAroundDocks(v)) applyDocksPerimeterPlacement(activeSelections, v);
       }
     };
 
@@ -5202,11 +5226,13 @@ export function createUnifiedLayersCard(allLayers, activeIndex) {
     skipBadge.title = 'Skipped because Order of Layout is set to Blueprint';
     skipBadge.textContent = 'Skipped by Blueprint';
     titleGroup.appendChild(skipBadge);
-  } else if (activeActionableElements.some(e => isPatternDecorator(e.decoratorId)) && !layersSteerPattern()) {
+  } else if (activeActionableElements.some(e => isPatternDecorator(e.decoratorId)) && !layersSteerPattern() && !(isDocks1Present() && allLayers.length === 1)) {
+    // (the docks are placed first wherever the card is)
+    const docksOnly = isDocks1Present();
     const belowBadge = document.createElement('span');
     belowBadge.className = 'badge-skipped-yellow';
-    belowBadge.title = 'Decorators are processed top to bottom: move Layers above the pattern to place these kinds in this order, and leave the pattern the others';
-    belowBadge.textContent = 'Below the pattern: not used';
+    belowBadge.title = (docksOnly ? 'Docks are placed first, wherever Layers is. ' : '') + 'Decorators are processed top to bottom: move Layers above the pattern to place these kinds in this order, and leave the pattern the others';
+    belowBadge.textContent = docksOnly ? 'Below the pattern: only Docks used' : 'Below the pattern: not used';
     titleGroup.appendChild(belowBadge);
   }
 

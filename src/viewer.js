@@ -1445,10 +1445,9 @@ export class StationViewer {
     this.restoreFullPlanGrid();
 
     // Upon loading a blueprint (and while Blueprint mode is active), do NOT use any Layout properties for any placement
-    if (!isBlueprintModeActive()) {
-      if (isDocks1Present()) {
-        applyDocksVerticalOrientation(getDocksVerticalOrientation(), this);
-      }
+    if (!isBlueprintModeActive() && isDocks1Present()) {
+      this.processDecorators();
+    } else if (!isBlueprintModeActive()) {
 
       if (this.activeAlignmentBehavior) {
         this.applyAlignmentBehavior(this.activeAlignmentBehavior.key, this.activeAlignmentBehavior.name, this.activeAlignmentBehavior.activeEntries);
@@ -6001,6 +6000,8 @@ export class StationViewer {
    * - A pattern layout (Radial Pattern, Row Pattern, Spinal Tap, Module Levels): lays the station out in the middle
    *   of the plot, replacing whatever placement is above it.
    * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode.
+   * With Docks in the Layers, wherever that card is, the docks are placed before all of these, by
+   * their own settings, and none of these moves them (placeDocksFirst).
    */
   processDecorators(steps = getDecoratorSteps()) {
     if (!this.wantsAddedCrosses()) this.removeAddedCrosses();
@@ -6034,11 +6035,13 @@ export class StationViewer {
   /**
    * Moves the whole station, as it stands, to an Alignment Anchor: Ground Floor: down to the plot's
    * floor; Origin: its middle to (0, 0, 0); Bounding Center and Compact Core: its middle to the
-   * plot's; X-Reflection: to the plot's -X side. Never past the plot's walls.
+   * plot's; X-Reflection: to the plot's -X side. Never past the plot's walls. Docks placed first stay
+   * where they are, and the rest goes only as far as it is clear of them and their lanes.
    * @param {string} anchorKey the anchor element's behaviorKey
    */
   anchorStation(anchorKey) {
-    const modules = this.modulesGroup.children;
+    const modules = this.movableModules();
+    if (!modules.length) return;
     const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
     const boxes = modules.map(m => this.getModuleWorldBoundingBox(m));
     const key = (anchorKey || '').toLowerCase();
@@ -6049,6 +6052,18 @@ export class StationViewer {
       else if (key.includes('center') || key.includes('compact')) move[axis] = middle - (min + max) / 2;
       else if ((key.includes('ground') && axis === 'y') || (key.includes('mirror') && axis === 'x')) move[axis] = lo - min;
       move[axis] = Math.max(lo - min, Math.min(hi - max, move[axis]));
+    }
+    const docks = this.heldDocksSpace(pb);
+    if (docks.length) {
+      const at = { x: 0, y: 0, z: 0 };
+      const meets = (d) => boxes.filter(b => docks.some(o => ['x', 'y', 'z'].every(k => Math.min(b.max[k] + d[k], o.max[k]) - Math.max(b.min[k] + d[k], o.min[k]) > 0.5))).length;
+      const now = meets(at);
+      for (const axis of ['y', 'x', 'z']) {
+        let part = 1;
+        while (part > 0 && meets({ ...at, [axis]: move[axis] * part }) > now) part = Math.max(0, part - 0.02);
+        at[axis] = move[axis] * part;
+      }
+      Object.assign(move, at);
     }
     for (const m of modules) {
       m.position.set(m.position.x + move.x, m.position.y + move.y, m.position.z + move.z);
@@ -6111,9 +6126,76 @@ export class StationViewer {
   }
 
   applyLayoutBehavior(key, name) {
+    this.placeDocksFirst((key || '').toLowerCase());
     this.placeLayout(key, name);
     // Any placement (not plain Blueprint, which clears lastLayoutArgs) keeps the pier zones clear
     if (this.lastLayoutArgs) this.settlePierZonesAfterLayout();
+    this.keepHeldDocks();
+  }
+
+  /**
+   * With Docks in the Layers: places the docks, from where the blueprint has them, by the Docks layer's
+   * own settings (Vertical, Perimeter), as if the station had nothing else, each pier with its mount.
+   * They are then held (heldDocks): whatever other decorators there are arrange the other modules
+   * around them. The same docks and settings always give the same places. Without Docks there, or in
+   * Blueprint mode, no docks are held.
+   * @param {string} [layoutKey] the layout that follows
+   */
+  placeDocksFirst(layoutKey = '') {
+    this.heldDocks = null;
+    if (isBlueprintModeActive() || layoutKey.includes('blueprint') || !isDocks1Present()) return;
+    const modules = this.modulesGroup?.children || [];
+    const docks = modules.filter(m => m.userData?.macro && isDockOrPierModule(m));
+    if (!docks.length) return;
+    // (a cross of Module Levels' spine stays with the spine)
+    const spine = layoutKey === 'pattern' && this.getStationPatternFeatures().moduleLevels;
+    const mounts = new Map();
+    for (const pier of docks.filter(isPierModule)) {
+      const mount = modules.find(m => !mounts.has(m) && !docks.includes(m) && isPierMount(m, pier, this) && !(spine && isSpineCross(m.userData.macro)));
+      if (mount) mounts.set(mount, pier);
+    }
+    const all = [...docks, ...mounts.keys()];
+    for (const m of all) {
+      const { originalPosition: p, originalRotation: r } = m.userData;
+      if (p) m.position.copy(p);
+      if (r) m.rotation.copy(computeModuleGroupRotation(r.yaw, r.pitch, r.roll));
+      m.updateMatrixWorld(true);
+    }
+    // The docks' placements work on a viewer's modules: this viewer, with only these
+    const only = Object.create(this, {
+      modulesGroup: { value: { children: all, updateMatrixWorld() {} } },
+      updatePlotBoxViolations: { value() {} },
+      renderScene: { value() {} }
+    });
+    const perimeter = getDocksPerimeterSelections();
+    if (perimeter.size > 0) applyDocksPerimeterPlacement(perimeter, only);
+    else applyDocksVerticalOrientation(getDocksVerticalOrientation(), only);
+    // (a mount that did not come with its pier is one of the others)
+    const onPier = (m) => {
+      const a = this.getModuleWorldBoundingBox(m), b = this.getModuleWorldBoundingBox(mounts.get(m));
+      return ['x', 'y', 'z'].every(k => a.min[k] - b.max[k] < 200 && b.min[k] - a.max[k] < 200);
+    };
+    this.heldDocks = new Map(all.filter(m => !mounts.has(m) || onPier(m)).map(m => [m, { position: m.position.clone(), quaternion: m.quaternion.clone() }]));
+  }
+
+  /** The modules a decorator may place: all but the docks placed first. */
+  movableModules() {
+    return this.modulesGroup.children.filter(m => !this.heldDocks?.has(m));
+  }
+
+  /** The space of the docks placed first, as boxes: their own, and their piers' lanes out of the plot. */
+  heldDocksSpace(pb) {
+    return [...(this.heldDocks?.keys() || [])].filter(m => m.visible !== false)
+      .flatMap(m => [this.getModuleWorldBoundingBox(m), ...(isPierModule(m) ? getPierProngCorridors(m, pb, this) : [])]);
+  }
+
+  /** Every dock placed first exactly where it was placed. */
+  keepHeldDocks() {
+    for (const [m, at] of this.heldDocks || []) {
+      m.position.copy(at.position);
+      m.quaternion.copy(at.quaternion);
+      m.updateMatrixWorld(true);
+    }
   }
 
   /**
@@ -6140,8 +6222,20 @@ export class StationViewer {
       // (Module Levels keeps the lanes clear itself, and joins the piers to its spine, not to their
       // mounts; with a block from the Layers under it, that may be in a lane)
       const joined = this.getStationPatternFeatures().moduleLevels;
-      if (!joined || !this.stationPatternJoined) clearPierProngCorridors(modules, pb, this);
-      if (!joined) this.carryPierMounts();
+      const isFixed = (m) => !!this.heldDocks?.has(m);
+      if (!joined || !this.stationPatternJoined) clearPierProngCorridors(modules, pb, this, { isFixed });
+      // (docks placed first have theirs)
+      if (!joined && !this.heldDocks) this.carryPierMounts();
+      this.updatePlotBoxViolations();
+      return;
+    }
+    if (this.heldDocks) {
+      // The docks are placed: the others around them, out of the pier zones
+      const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
+      const isFixed = (m) => this.heldDocks.has(m);
+      keepModulesInsidePlot(this.movableModules(), pb, this);
+      placeModulesAroundDocks(modules, pb, this, { isFixed });
+      clearPierProngCorridors(modules, pb, this, { isFixed });
       this.updatePlotBoxViolations();
       return;
     }
@@ -6337,21 +6431,60 @@ export class StationViewer {
    * The Station Pattern layout: placeStationPattern with the pipeline's pattern elements and the
    * blueprint's patterns (A600's where the blueprint lacks one), the axis at the plot's middle and
    * the station centred in its height. With the Layers decorator above the pattern, the kinds it lists
-   * are not the pattern's: they are stacked under it (placeLayersBlock). Returns false when no pattern element is in the pipeline.
+   * are not the pattern's: they are stacked under it (placeLayersBlock). Docks placed first (placeDocksFirst)
+   * are neither's: the station is laid out in the space they and their lanes leave, over the whole
+   * height, or, where it does not fit in that, above or below them over the whole plot. Returns false
+   * when no pattern element is in the pipeline.
    */
   placeStationPatternLayout() {
-    const modules = this.modulesGroup.children;
     const features = this.getStationPatternFeatures();
-    if (!features.any || modules.length === 0) return false;
+    if (!features.any || this.modulesGroup.children.length === 0) return false;
+    if (!this.movableModules().length) return true;
+    const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
+    const spaces = this.spacesForPattern(pb);
+    let laid = this.layPatternIn(spaces[0], features, pb);
+    if (spaces.length > 1 && laid.amiss > 0) {
+      const { amiss } = laid;
+      laid = this.layPatternIn(spaces[1], features, pb);
+      if (laid.amiss >= amiss) laid = this.layPatternIn(spaces[0], features, pb);
+    }
+    laid.finish();
+    return true;
+  }
+
+  /**
+   * Where a pattern layout may go, the first the best: the plot, or, with docks placed first, the
+   * square around its middle that is clear of them and their lanes at every height, and the whole
+   * width above or below them. Each as { bb (as getPlotBoundingBox's), reach }.
+   */
+  spacesForPattern(pb) {
+    const reach = Math.max(2000, Math.min(pb.maxX - pb.minX, pb.maxZ - pb.minZ) / 2 - 500);
+    const docks = this.heldDocksSpace(pb);
+    if (!docks.length) return [{ bb: pb, reach }];
+    const off = (lo, hi, at) => Math.max(0, lo - at, at - hi);
+    const clear = Math.min(...docks.map(b => Math.max(off(b.min.x, b.max.x, pb.centerX), off(b.min.z, b.max.z, pb.centerZ)))) - 50;
+    const low = Math.min(...docks.map(b => b.min.y)) - 50, high = Math.max(...docks.map(b => b.max.y)) + 50;
+    const band = low - pb.minY >= pb.maxY - high ? { ...pb, maxY: low } : { ...pb, minY: high };
+    band.centerY = (band.minY + band.maxY) / 2; band.heightY = band.maxY - band.minY;
+    return [
+      ...(clear >= 1500 ? [{ bb: pb, reach: Math.min(reach, clear) }] : []),
+      ...(band.heightY >= 3000 ? [{ bb: band, reach }] : [])
+    ].concat(clear < 1500 && band.heightY < 3000 ? [{ bb: pb, reach: Math.max(2000, Math.min(reach, clear)) }] : []);
+  }
+
+  /**
+   * Lays the station (all but the docks placed first) out in one space (spacesForPattern's).
+   * @returns {{ amiss: number, finish: () => void }} amiss: how many modules are now outside the plot
+   *   or in the docks' space; finish: finds those a place, and adds the crosses still to come
+   */
+  layPatternIn({ bb, reach }, features, pb) {
+    const modules = this.movableModules();
     const patterns = this.getStationPatterns();
     const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
-    const bb = getPlotBoundingBox(plotConfig);
     const all = modules.map(m => ({ ...this.stationPatternItem(m), size: this.getModuleInitialSize(m) }));
     // (added crosses are the pattern's, also with Structure in the Layers)
     const items = all.filter(it => !it.added);
     let added = all.filter(it => it.added);
-    const halfSpan = Math.min(bb.maxX - bb.minX, bb.maxZ - bb.minZ) / 2;
-    const reach = Math.max(2000, halfSpan - 500);
     const categoryOrder = layersSteerPattern() ? getListedLayerCategories() : [];
     const { listed, rest: own } = splitByLayers(items, categoryOrder);
     // Module Levels' spine is made of the struct_arg_cross_01s: with Structure in the Layers they are still its
@@ -6368,16 +6501,10 @@ export class StationViewer {
     // (the spines and levels set the modules' real boxes side by side; many models have theirs off their origin)
     if (features.spineUpright || features.spineLying || features.moduleLevels) for (const it of rest) Object.assign(it, this.moduleBoxUnturned(it.key));
     if (features.moduleLevels) for (const it of rest) Object.assign(it, this.moduleJointsUnturned(it.key));
-    // (added crosses with no place in the spine any more leave the station)
     let missing = 0;
     const lay = (f, within) => {
       const poses = own.length ? this.layStationPattern(rest, patterns, f, within, reach) : new Map();
       missing = features.fillCrosses ? poses.info?.missing || 0 : 0;
-      if (added.length > missing) {
-        this.removeAddedCrosses(missing);
-        added = added.slice(0, missing);
-        rest = [...own, ...added];
-      }
       return poses;
     };
     let poses = lay(features, room);
@@ -6390,41 +6517,66 @@ export class StationViewer {
       lower = { ...lower, maxY: lower.maxY - Math.max(excess, 500) };
       poses = lay({ ...features, linearFresh: features.linear || features.linearFresh }, lower);
     }
-    // What a big plan still pushes past the plot (the pattern needs more room than the plot has)
-    // comes back just inside the edge, then off whatever it lands on (moveModulesClear: the nearest
-    // clear place, out of every pier zone). Those modules leave the pattern; the rest keep it.
-    if (plotConfig && plotConfig.enabled !== false) {
-      this.stationPatternOverflow = [];
-      for (const m of modules) {
-        if (!poses.get(m)?.flexible) continue;
-        const b = this.getModuleWorldBoundingBox(m);
-        const d = { x: 0, y: 0, z: 0 };
-        for (const [k, lo, hi] of [['x', room.minX, room.maxX], ['y', room.minY, room.maxY], ['z', room.minZ, room.maxZ]]) {
-          if (b.max[k] - b.min[k] > hi - lo) continue;
-          if (b.min[k] < lo) d[k] = lo - b.min[k] + 1;
-          else if (b.max[k] > hi) d[k] = hi - b.max[k] - 1;
-        }
-        if (!d.x && !d.y && !d.z) continue;
-        m.position.x += d.x; m.position.y += d.y; m.position.z += d.z;
-        m.updateMatrixWorld(true);
-        moveModulesClear([m], modules, room, this, { gap: 15 });
-        this.stationPatternOverflow.push(m);
+    const docks = this.heldDocksSpace(pb);
+    const inDocks = (b) => docks.some(o => ['x', 'y', 'z'].every(k => Math.min(b.max[k], o.max[k]) - Math.max(b.min[k], o.min[k]) > 0.5));
+    const outside = (b) => ['X', 'Y', 'Z'].some(k => b.min[k.toLowerCase()] < pb['min' + k] - 0.5 || b.max[k.toLowerCase()] > pb['max' + k] + 0.5);
+    const laid = modules.filter(m => !added.some(it => it.key === m) || poses.has(m)).map(m => this.getModuleWorldBoundingBox(m));
+    return { amiss: laid.filter(b => outside(b) || inDocks(b)).length, finish: () => {
+      // (added crosses with no place in the spine any more leave the station)
+      if (added.length > missing) {
+        this.removeAddedCrosses(missing);
+        added = added.slice(0, missing);
+        rest = [...own, ...added];
       }
-    }
-    if (listed.length) this.joinLayersAndPattern(listed.map(it => it.key), rest.map(it => it.key), bb);
-    // Piers the layout placed (not the blueprint's): each one whose docking corridors are blocked,
-    // or that blocks another pier's, goes with its mount to the nearest spot where neither is so
-    const ownPlace = new Set(listed.map(it => it.key));
-    const free = (m) => ownPlace.has(m) || poses.get(m)?.pierSlot;
-    const piers = modules.filter(isPierModule);
-    this.stationPatternPiersMoved = this.clearLaidOutPierCorridors(piers.filter(free), bb);
-    // (a pier on the pattern's own spoke stays on it: only up or down, off the Layers' block)
-    // (nor does one joined to Module Levels' spine move, whose lanes the layout kept clear)
-    if (listed.length && !features.moduleLevels) this.stationPatternPiersMoved += this.clearLaidOutPierCorridors(piers.filter(m => !free(m)), bb, { sideways: 0 });
-    this.stationPatternJoined = !!poses.info?.exact && !listed.length && !poses.info.unplaced && !poses.info.blockedPiers;
-    // The crosses still to come
-    if (missing > added.length) this.addCrosses(missing - added.length).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
-    return true;
+      // What a big plan still pushes past the plot (the pattern needs more room than the plot has)
+      // comes back just inside the edge, then off whatever it lands on (moveModulesClear: the nearest
+      // clear place, out of every pier zone). Those modules leave the pattern; the rest keep it.
+      if (plotConfig && plotConfig.enabled !== false) {
+        this.stationPatternOverflow = [];
+        const known = new Map();
+        for (const m of modules) {
+          if (!poses.get(m)?.flexible || !m.parent) continue;
+          const b = this.getModuleWorldBoundingBox(m);
+          const d = { x: 0, y: 0, z: 0 };
+          for (const [k, lo, hi] of [['x', room.minX, room.maxX], ['y', room.minY, room.maxY], ['z', room.minZ, room.maxZ]]) {
+            if (b.max[k] - b.min[k] > hi - lo) continue;
+            if (b.min[k] < lo) d[k] = lo - b.min[k] + 1;
+            else if (b.max[k] > hi) d[k] = hi - b.max[k] - 1;
+          }
+          if (!d.x && !d.y && !d.z) continue;
+          m.position.x += d.x; m.position.y += d.y; m.position.z += d.z;
+          m.updateMatrixWorld(true);
+          known.delete(m);
+          moveModulesClear([m], this.modulesGroup.children, room, this, { gap: 15, known });
+          this.stationPatternOverflow.push(m);
+        }
+      }
+      if (listed.length) this.joinLayersAndPattern(listed.map(it => it.key), rest.map(it => it.key), bb);
+      // What is in the space of the docks placed first makes way for them (as does what the space they
+      // leave could not hold)
+      let gaveWay = 0;
+      const known = new Map();
+      for (const m of docks.length ? modules : []) {
+        if (!m.parent) continue;
+        const b = this.getModuleWorldBoundingBox(m);
+        if (!inDocks(b) && !outside(b)) continue;
+        if (keepModulesInsidePlot([m], pb, this)) known.delete(m);
+        moveModulesClear([m], this.modulesGroup.children, pb, this, { gap: 15, known });
+        gaveWay++;
+      }
+      // Piers the layout placed (not the blueprint's): each one whose docking corridors are blocked,
+      // or that blocks another pier's, goes with its mount to the nearest spot where neither is so
+      const ownPlace = new Set(listed.map(it => it.key));
+      const free = (m) => ownPlace.has(m) || poses.get(m)?.pierSlot;
+      const piers = modules.filter(isPierModule);
+      this.stationPatternPiersMoved = this.clearLaidOutPierCorridors(piers.filter(free), bb);
+      // (a pier on the pattern's own spoke stays on it: only up or down, off the Layers' block)
+      // (nor does one joined to Module Levels' spine move, whose lanes the layout kept clear)
+      if (listed.length && !features.moduleLevels) this.stationPatternPiersMoved += this.clearLaidOutPierCorridors(piers.filter(m => !free(m)), bb, { sideways: 0 });
+      this.stationPatternJoined = !!poses.info?.exact && !listed.length && !gaveWay && !poses.info.unplaced && !poses.info.blockedPiers;
+      // The crosses still to come
+      if (missing > added.length) this.addCrosses(missing - added.length).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
+    } };
   }
 
   /**
@@ -6617,7 +6769,7 @@ export class StationViewer {
 
   /** The modules clustered by category on a ring around the plot's middle, in the Layers order. */
   placeCategoryClusters() {
-    const modules = this.modulesGroup.children;
+    const modules = this.movableModules();
     const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
     const layerOrder = getLayerPlacementCategoryOrder();
     const categories = {};
@@ -6708,21 +6860,23 @@ export class StationViewer {
     if (modules.length === 0) return;
 
     this.activeAlignmentBehavior = { key, name, activeEntries };
+    this.placeDocksFirst();
     const plotConfig = this.currentPlotConfig || getCurrentPlotConfig();
     const layerOrder = getLayerPlacementCategoryOrder();
 
     // Use multiple selections to define start of placement,
     // place components one at a time honoring bounding box,
     // and once a layer fills, start a new layer and continue placing
-    calculateLayeredPlacement(modules, activeEntries || key, plotConfig, layerOrder, {
+    calculateLayeredPlacement(this.movableModules(), activeEntries || key, plotConfig, layerOrder, {
       getModuleSize: (mod) => this.getModuleInitialSize(mod),
       applyToObjects: true
     });
-    if (isDocks1Present()) {
+    if (isDocks1Present() && !this.heldDocks) {
       applyDocksVerticalOrientation(getDocksVerticalOrientation(), this);
     }
     // Whatever the docks did, the pier zones end up clear
     this.settlePierZonesAfterLayout();
+    this.keepHeldDocks();
   }
 
   applyShadingBehavior(key, name) {
