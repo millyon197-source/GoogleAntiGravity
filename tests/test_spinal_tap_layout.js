@@ -38,7 +38,7 @@ for (const file of fixtures) {
     const onAxis = items.filter(it => across.every(k => Math.abs(pose(it)[k]) < 1));
     assert.ok(onAxis.length > 0 && onAxis.every(it => it.category === 'structure'), `${name}: the spine is structure`);
     // Every other module on a rib: off the axis in one direction only
-    const mounts = new Set(items.filter(it => !it.isPier && items.some(q => q.isPier && linked(q, it))));
+    const mounts = new Set(items.filter(it => it.category === 'structure' && items.some(q => q.isPier && linked(q, it))));
     const ribs = items.filter(it => !onAxis.includes(it) && !mounts.has(it));
     assert.ok(ribs.every(it => across.filter(k => Math.abs(pose(it)[k]) > 1).length === 1), `${name}: the rest branches straight off it`);
     const sides = new Set(ribs.map(it => across.map(k => Math.sign(Math.round(pose(it)[k]))).join()));

@@ -79,6 +79,7 @@ import {
   resolveSnapGroupOverlaps,
   piersIgnoreEachOther,
   isPierMount,
+  followsPier,
   moveModulesClear,
   getPierProngCorridors,
   separatePierZones,
@@ -6151,7 +6152,7 @@ export class StationViewer {
     const spine = layoutKey === 'pattern' && this.getStationPatternFeatures().moduleLevels;
     const mounts = new Map();
     for (const pier of docks.filter(isPierModule)) {
-      const mount = modules.find(m => !mounts.has(m) && !docks.includes(m) && isPierMount(m, pier, this) && !(spine && isSpineCross(m.userData.macro)));
+      const mount = modules.find(m => !mounts.has(m) && !docks.includes(m) && followsPier(m, pier, this) && !(spine && isSpineCross(m.userData.macro)));
       if (mount) mounts.set(mount, pier);
     }
     const all = [...docks, ...mounts.keys()];
@@ -6236,6 +6237,13 @@ export class StationViewer {
       keepModulesInsidePlot(this.movableModules(), pb, this);
       placeModulesAroundDocks(modules, pb, this, { isFixed });
       clearPierProngCorridors(modules, pb, this, { isFixed });
+      // (those place around docks: what is on a mount that came with its pier makes way too)
+      const mounts = [...this.heldDocks.keys()].filter(m => !isDockOrPierModule(m)).map(m => this.getModuleWorldBoundingBox(m));
+      const known = new Map();
+      for (const m of mounts.length ? this.movableModules() : []) {
+        const b = this.getModuleWorldBoundingBox(m);
+        if (m.visible !== false && mounts.some(o => ['x', 'y', 'z'].every(k => Math.min(b.max[k], o.max[k]) - Math.max(b.min[k], o.min[k]) > 0.5))) moveModulesClear([m], modules, pb, this, { gap: 15, known });
+      }
       this.updatePlotBoxViolations();
       return;
     }
@@ -6257,7 +6265,7 @@ export class StationViewer {
   }
 
   /**
-   * After a layout: each pier's mount (isPierMount, the module the plan connects it to) goes back
+   * After a layout: each pier's mount (followsPier: the structural module the plan connects it to) goes back
    * onto its pier, in the pose the blueprint gives them relative to each other (userData
    * originalPosition / originalRotation), however the layout moved or turned the pier. A pier with
    * several such modules carries the first; a module carried by one pier is not carried again.
@@ -6282,7 +6290,7 @@ export class StationViewer {
     const carried = new Set();
     const moved = [];
     for (const pier of piers) {
-      const mount = visible.find(m => !carried.has(m) && isPierMount(m, pier, this));
+      const mount = visible.find(m => !carried.has(m) && followsPier(m, pier, this));
       if (!mount) continue;
       carried.add(mount);
       const pp = blueprintPose(pier), mp = blueprintPose(mount);
@@ -6613,7 +6621,7 @@ export class StationViewer {
   }
 
   /**
-   * Moves each given pier, with its mount (isPierMount), to the nearest spot (500 m steps, the
+   * Moves each given pier, with its mount (followsPier), to the nearest spot (500 m steps, the
    * nearest first) where: both are inside the plot and overlap nothing else; none of the pier's
    * docking corridors (getPierClampTunnelShapes) holds a module other than its own mount (or a pier
    * piersIgnoreEachOther lets in); and neither is in another pier's corridor. A pier already clear
@@ -6630,7 +6638,7 @@ export class StationViewer {
     const hits = (a, b) => Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > 0.5 &&
       Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > 0.5 && Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > 0.5;
     const allPiers = mods.filter(m => isPierModule(m));
-    const mountOf = new Map(allPiers.map(p => [p, mods.find(m => isPierMount(m, p, this))]));
+    const mountOf = new Map(allPiers.map(p => [p, mods.find(m => followsPier(m, p, this))]));
     const lets = (m, pier) => m === pier || m === mountOf.get(pier) || isPierMount(m, pier, this) || (isPierModule(m) && piersIgnoreEachOther(m, pier));
     const tunnels = new Map(allPiers.map(p => [p, getPierClampTunnelShapes(p, pb, this) || []]));
     const blocks = (pier, boxes) => tunnels.get(pier).some(t => t.pieces.some(pc => boxes.some(([m, b]) => !lets(m, pier) && hits(pc, b))));

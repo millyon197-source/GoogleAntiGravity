@@ -700,10 +700,10 @@ function placeLinearRows(items, P, { gap = 50, maxRadius = 8000, fresh = false }
   // Piers lie with their long side along the rows, past the rows' ends: every layer stops short of
   // maxRadius by the longest pier, so nothing else is out there (their docking corridors stay clear)
   const piers = items.filter(it => it.isPier);
-  // Each pier's mount (the module the plan connects it to) goes with it, as in the blueprint
+  // Each pier's mount (the structural module the plan connects it to) goes with it, as in the blueprint
   const mountOf = new Map();
   for (const pier of piers) {
-    const m = items.find(it => !it.isPier && !mountOf.has(it.key) && ![...mountOf.values()].includes(it) &&
+    const m = items.find(it => !it.isPier && it.category === 'structure' && !mountOf.has(it.key) && ![...mountOf.values()].includes(it) &&
       ((pier.predecessor && it.index === pier.predecessor.index) || (it.predecessor && it.predecessor.index === pier.index)));
     if (m) mountOf.set(pier.key, m);
   }

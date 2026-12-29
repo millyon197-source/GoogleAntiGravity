@@ -47,11 +47,11 @@ function anglesOf(R) {
 /** The yaw that puts a module's long side along a heading (0: +Z, 90: +X). */
 export const longAlong = (it, heading) => heading + ((it.size?.z ?? 1) >= (it.size?.x ?? 1) ? 0 : 90);
 
-/** Each pier's mount: the module the plan connects it to. It goes with the pier, as in the blueprint. */
+/** Each pier's mount: the structural module the plan connects it to. It goes with the pier, as in the blueprint. */
 export function mountsOf(piers, items) {
   const mountOf = new Map(), mounts = new Set();
   for (const pier of piers) {
-    const m = items.find(it => !it.isPier && !mounts.has(it) &&
+    const m = items.find(it => !it.isPier && it.category === 'structure' && !mounts.has(it) &&
       ((pier.predecessor && it.index === pier.predecessor.index) || (it.predecessor && it.predecessor.index === pier.index)));
     if (m) { mountOf.set(pier, m); mounts.add(m); }
   }

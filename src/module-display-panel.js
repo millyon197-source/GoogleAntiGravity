@@ -1980,7 +1980,9 @@ export function piersIgnoreEachOther(a, b) {
 /**
  * Whether `mod` is `pier`'s mount: the module the plan connects it to directly (either one is the
  * other's predecessor), e.g. the struct_ter_base_02 a pier_ter_harbor_02 hangs on. A pier is
- * attached to its mount, so the mount may be in that pier's exclusion zones (no other pier's).
+ * attached to its mount, so the mount may be in that pier's exclusion zones (no other pier's). A
+ * module that is not structural (a storage, say) is one only while it is where the blueprint joins the
+ * two: it does not go with the pier (followsPier).
  */
 const pierMountPairs = new WeakMap();
 export function isPierMount(mod, pier, viewer = null) {
@@ -1993,7 +1995,18 @@ export function isPierMount(mod, pier, viewer = null) {
     pairs = new Map(plan.map(m => [m.index, m.predecessor?.index]));
     pierMountPairs.set(plan, pairs);
   }
-  return pairs.get(iP) === iM || pairs.get(iM) === iP;
+  if (pairs.get(iP) !== iM && pairs.get(iM) !== iP) return false;
+  if (isStructural(mod)) return true;
+  const a = mod.userData.originalPosition, b = pier.userData.originalPosition, p = mod.position, q = pier.position;
+  if (!a || !b || !p || !q) return true;
+  return Math.abs(Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) - Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)) < 1;
+}
+
+const isStructural = (mod) => (moduleCategoryOf(mod) || 'structure').toLowerCase() === 'structure';
+
+/** Whether a layout moves `mod` along with `pier`: its mount, if that is a structural module (a cross, a base, ...). */
+export function followsPier(mod, pier, viewer = null) {
+  return isStructural(mod) && isPierMount(mod, pier, viewer);
 }
 
 /**
