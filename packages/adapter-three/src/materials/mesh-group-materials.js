@@ -149,12 +149,11 @@ export async function applyTexturesToMeshGroup(host, group, url, moduleIndex) {
               const adDisplayColor = new THREE.Color(0xFFFFFF);
               const poslightGlowColor = new THREE.Color(0xFFB703);
               const forcefieldColor = new THREE.Color(0x00F0FF);
-              const liquidTankColor = new THREE.Color(0x3B82C4);
 
               const hasVertexColors = Boolean(child.geometry && child.geometry.attributes && child.geometry.attributes.color);
               const newMat = new THREE.MeshStandardMaterial({
                 vertexColors: hasVertexColors,
-                color: (isLightConeOrGlow || isPoslight || isHexShield || isSmoke || isLava || isFire || isVapor) ? 0x000000 : (isWater ? 0x2288aa : (isLiquidStorageTank ? liquidTankColor : (isForcefield ? forcefieldColor : (isDecal || isAdTrim || isBillboardDisplay ? 0xffffff : (diffuseTex ? hullColor : 0x8D99AE))))),
+                color: (isLightConeOrGlow || isPoslight || isHexShield || isSmoke || isLava || isFire || isVapor) ? 0x000000 : (isWater ? 0x2288aa : (isForcefield ? forcefieldColor : (isDecal || isAdTrim || isBillboardDisplay ? 0xffffff : (diffuseTex ? hullColor : 0x8D99AE)))),
                 map: (isLightCone && !isForcefield) ? null : diffuseTex,
                 normalMap: (isLightConeOrGlow || isSmoke || isLava || isFire || isVapor) ? null : (normalTex || null),
                 normalScale: new THREE.Vector2(1, -1),

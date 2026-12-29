@@ -86,7 +86,6 @@ export function loadBinaryModel(host, binUrl, jsonUrl) {
     const adTrimColor = new THREE.Color(0x00F5FF);
     const poslightGlowColor = new THREE.Color(0xFFB703);
     const forcefieldColor = new THREE.Color(0x00F0FF);
-    const liquidTankColor = new THREE.Color(0x3B82C4);
 
     let texture = null;
     let normalTexture = null;
@@ -113,7 +112,7 @@ export function loadBinaryModel(host, binUrl, jsonUrl) {
     const hasVertexColors = Boolean(geometry && geometry.attributes && geometry.attributes.color);
     const material = new THREE.MeshStandardMaterial({
       vertexColors: hasVertexColors,
-      color: (isLightConeOrGlow || isPoslight || isHexShield) ? 0x000000 : (isWater ? 0x2288aa : (isLiquidStorageTank ? liquidTankColor : (isForcefield ? forcefieldColor : (isDecal || isAdTrim || isBillboardDisplay ? 0xffffff : (texture ? hullColor : 0x8D99AE))))),
+      color: (isLightConeOrGlow || isPoslight || isHexShield) ? 0x000000 : (isWater ? 0x2288aa : (isForcefield ? forcefieldColor : (isDecal || isAdTrim || isBillboardDisplay ? 0xffffff : (texture ? hullColor : 0x8D99AE)))),
       map: (isLightCone && !isForcefield) ? null : texture,
       normalMap: isLightConeOrGlow ? null : (normalTexture || null),
       normalScale: new THREE.Vector2(1, -1), // Convert DirectX normal maps (Green Down) to OpenGL (Green Up)
