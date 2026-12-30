@@ -18,6 +18,11 @@ const CROSS = Object.freeze({ x: 400, y: 400, z: 400 });
 const NEAR = 10;
 /** How far models may reach into each other: their hulls stand out a little past their connection points. */
 const SLACK = 8;
+/**
+ * How much farther a module may reach into the edge of a docking lane, some 4 km wide, by a move to a
+ * connection point that there is no other way to; and a pier, by one to the closest, also into the modules it touches.
+ */
+const DIP = 25;
 const FAR = 0x7fffffff;
 /** What a cross above or below another counts for in Cross Spine's arms, in crosses to the side: they go up only where they must. */
 const RISE = 4;
@@ -619,16 +624,17 @@ function spineOn(grid, given) {
       const near = (b) => wide.some(w => deep(w, b) > 0);
       return { mods: now.filter((o, j) => !mine.has(j) && (near(o.box) || lanesOf(o).some(near))), crosses: [...chosen].map(c => crossBox(middleOf(c), size)).filter(near) };
     };
-    /** Whether a part can be moved by d: into nothing it is not in already, and no more than a few metres (NEAR) deeper into a module that it is in. */
-    const canMove = (part, d, { mods, crosses } = aroundPart(part)) => {
+    /** Whether a part can be moved by d: into nothing it is not in already, and no more than a few metres (NEAR) deeper into a module that it is in. dip: how far into a lane, and a pier into what it touches. */
+    const canMove = (part, d, { mods, crosses } = aroundPart(part), dip = 0) => {
       const own = members.get(part);
       if (own.some(i => now[i].fixed)) return false;
       return own.every(i => {
         const m = now[i], b = by(m.box, d), lanes = lanesOf(m).map(l => by(l, d));
         if (AXES.some(k => b.min[k] < Math.min(room.min[k], m.box.min[k]) - 1 || b.max[k] > Math.max(room.max[k], m.box.max[k]) + 1)) return false;
-        const worse = (moved, was, o, slack, more = 0.5) => { const q = deep(moved, o), had = deep(was, o); return q > slack && q > had + (had > slack ? more : 0.5); };
-        if (mods.some(o => worse(b, m.box, o.box, SLACK, NEAR) || lanesOf(o).some(l => worse(b, m.box, l, 0.5)) || lanes.some((l, n) => worse(l, lanesOf(m)[n], o.box, 0.5)))) return false;
-        for (const q of crosses) { if (deep(b, q) > SLACK || lanes.some(l => deep(l, q) > 0.5)) return false; }
+        const worse = (moved, was, o, slack, more = 0.5) => { const q = deep(moved, o), had = deep(was, o); return q > slack && q > had + (had > slack ? more : 0.5) && !(lanes.length && had > -1 && q <= Math.max(0, had) + dip); };
+        const inLane = (moved, was, o) => { const q = deep(moved, o); return q > 0.5 && q > Math.max(0, deep(was, o)) + 0.5 + dip; };
+        if (mods.some(o => worse(b, m.box, o.box, SLACK, NEAR) || lanesOf(o).some(l => inLane(b, m.box, l)) || lanes.some((l, n) => inLane(l, lanesOf(m)[n], o.box)))) return false;
+        for (const q of crosses) { if (deep(b, q) > SLACK || lanes.some(l => deep(l, q) > 0.5 + dip)) return false; }
         return true;
       });
     };
@@ -651,7 +657,7 @@ function spineOn(grid, given) {
         const cell = id(...AXES.map(k => Math.round((c[k] - lo[k]) / size[k])));
         if (chosen.has(cell)) { const p = middleOf(cell); off.push(Object.fromEntries(AXES.map(k => [k, p[k] - c[k]]))); }
       }
-      if (off.length && off.every(d => AXES.every(k => Math.abs(d[k] - off[0][k]) < 0.5)) && canMove(part, off[0])) move(part, off[0]);
+      if (off.length && off.every(d => AXES.every(k => Math.abs(d[k] - off[0][k]) < 0.5)) && (canMove(part, off[0]) || canMove(part, off[0], undefined, DIP))) move(part, off[0]);
     }
     // Those off the grid
     const cells = cellsOn(grid.at, room, size), { taken, fill, close, need, spreadPast } = cells;
@@ -690,7 +696,9 @@ function spineOn(grid, given) {
       const own = members.get(part);
       if (own.some(i => now[i].fixed)) return false;
       const round = aroundPart(part);
-      for (const flush of [false, true]) {
+      // (a pier goes to the closest connection point there is; others into a lane only where there is no other)
+      const pier = own.some(i => lanesOf(now[i]).length), byLane = pier || round.mods.some(o => lanesOf(o).length);
+      for (const [flush, dip] of [...(pier ? [] : [[false, 0]]), ...(byLane ? [[false, DIP]] : []), [true, 0]]) {
         const ways = [];
         for (const i of own) for (const c of (flush ? sidesOf : doorsTo)(now[i], size)) {
           const ends = AXES.map(k => { const near = Math.round((c[k] - lo[k]) / size[k]); return [near - 1, near, near + 1]; });
@@ -707,7 +715,7 @@ function spineOn(grid, given) {
         const tries = ways.filter(w => need[w.goal] < FAR).map(w => ({ ...w, cost: need[w.goal] + w.by }));
         let looks = 0;
         for (const { i, goal, d } of tries.sort((a, b) => a.cost - b.cost).slice(0, 200)) {
-          if (!canMove(part, d, round)) continue;
+          if (!canMove(part, d, round, dip)) continue;
           // (the last cross may reach into the box of the module it is at, which can be past its connection point)
           const meets = (way) => way.some(c => { const q = crossBox(middleOf(c), size); return own.some(j => (c !== goal || j !== i) && (deep(by(now[j].box, d), q) > SLACK || lanesOf(now[j]).some(l => deep(by(l, d), q) > 0.5))) || (c === goal && lanesOf(now[i]).some(l => deep(by(l, d), q) > 0.5)); });
           let way = wayTo(goal);

@@ -136,6 +136,15 @@ function check(given, r, what, left) {
   };
   const tight = boxed(5);
   assert.ok(tight.met && Math.abs(tight.by.y - 5) < 0.01, 'at a connection point, 5 m deeper'); assert.ok(!(boxed(15).by?.y > 10), 'not 15 m');
+  // A pier a little over the spine goes down to it, though its lane then reaches a little into a module beside it
+  const pier = (up, top, more = {}) => {
+    const y = 2400 + up;
+    const mods = [...ring, { key: 'pier', box: { min: v3(-200, y, -1500), max: v3(200, y + 800, 1500) }, snaps: [{ position: v3(0, y, 0), normal: v3(0, -1, 0) }], lanes: [{ min: v3(-2000, y + 793, -2000), max: v3(2000, 7000, 2000) }], ...more },
+      { key: 'beside', box: { min: v3(900, top - 600, 900), max: v3(1500, top, 1500) }, snaps: [{ position: v3(1200, top - 600, 1200), normal: v3(0, -1, 0) }] }], q = placeCrossSpine(mods, ROOM), by = q.moves.find(m => m.i === 12)?.by || v3(0, 0, 0);
+    return { by, met: q.places.some(c => same(c, v3(by.x, y - 200 + by.y, by.z), 1)) };
+  };
+  for (const [up, top] of [[22, 3150], [22, 3196], [22, 3214], [18, 3205]]) { const q = pier(up, top); assert.ok(q.met && q.by.y < 0, `on the spine from ${up} m, beside one ${top} high`); }
+  assert.strictEqual(pier(22, 3214, { fixed: true }).by.y, 0, 'not one held by Layers');
   // One to go through: its column, wherever it is, and also between modules that shut it in
   const lone = [...ring, own(v3(-2800, 600, 1200))], g = placeCrossSpine(lone, ROOM, undefined, 12);
   check(lone, g, 'through the one', 1);
