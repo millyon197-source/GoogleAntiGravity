@@ -280,6 +280,24 @@ own.forEach(m => { const p = v.currentPlan.modules.find(q => q.index === m.userD
 v.processDecorators(); await done(); assert.strictEqual(pose(), lined, 'again: no farther');
 panel.clearActionableElements(); v.processDecorators(); await done(); assert.strictEqual(pose(), off, 'taken out: back where they were');
 panel.addActionableElement('cross-spine', 0); v.processDecorators(); await done(); assert.strictEqual(pose(), lined);
+// With Docks in the Layers too, the docks and piers are all that moves: the others stay where Cross Spine has them
+{
+  const dock = own[1], macro = dock.userData.macro, rest = () => JSON.stringify(own.filter(m => m !== dock).map(m => [...m.position.toArray(), ...m.quaternion.toArray()].map(x => Math.round(x * 10) + 0)));
+  const run = async () => { v.processDecorators(); await done(); };
+  dock.userData.macro = 'dockarea_arg_m_station_01_lowtech_macro'; await run();
+  const spine = rest(), at = dock.position.clone(), turn = dock.quaternion.clone();
+  panel.addActionableElement('layers', 0); assert.ok(v.docksAlone()); await run();
+  assert.strictEqual(rest(), spine, 'adding Docks moves no other module'); assert.ok(dock.position.distanceTo(at) > 100, 'but the dock');
+  assert.ok(v.addedCrosses().length > 0 && v.structuresFound.left === 1, 'and the crosses join them as they then stand'); const top = dock.position.y;
+  await run(); assert.strictEqual(rest(), spine, 'again: the same'); assert.strictEqual(dock.position.y, top);
+  const vertical = panel.getDocksVerticalOrientation(); panel.setDocksVerticalOrientation('bottom', v); await run();
+  assert.strictEqual(rest(), spine, 'nor its settings'); assert.ok(dock.position.y < top); panel.setDocksVerticalOrientation(vertical, v); await done();
+  v.spineAlone = null; await run(); assert.strictEqual(rest(), spine, 'worked out anew: the same');
+  assert.ok(!v.docksAlone(panel.getDecoratorSteps().map(s => (s.decoratorId === 'layers' ? { ...s, elements: [...s.elements, { category: 'Storage' }] } : s))), 'other Layers place the others too');
+  panel.clearActionableElements(); await run(); assert.strictEqual(rest(), JSON.stringify(JSON.parse(off).filter((_, i) => i !== 1)), 'taken out: the others back where they were');
+  dock.position.copy(dock.userData.originalPosition); dock.quaternion.copy(turn); dock.updateMatrixWorld(true); dock.userData.macro = macro;
+  panel.addActionableElement('cross-spine', 0); await run(); assert.strictEqual(pose(), lined);
+}
 panel.setBlueprintModeActive(true, v); assert.strictEqual(pose(), off, 'Blueprint: as it has them'); odd(-1); panel.setBlueprintModeActive(false, v); v.processDecorators(); await done(); assert.ok(v.structuresFound.spine > 0);
 const kinds = () => [...new Set(v.addedCrosses().map(m => m.userData.macro))].join();
 assert.strictEqual(kinds(), 'struct_arg_cross_01_macro');

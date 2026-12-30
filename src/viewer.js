@@ -1612,6 +1612,44 @@ export class StationViewer {
     return spots.flatMap(({ k, d, spot }, n) => (depths[n] <= DEEP ? [{ k, d, spot, at: d > 0 ? box.max[k] - Math.max(0, depths[n]) : box.min[k] + Math.max(0, depths[n]) }] : []));
   }
 
+  /** Where all modules stand, and the plot, as text: the same places give the same Cross Spine. */
+  poseKey() {
+    const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
+    return JSON.stringify([pb.minX, pb.maxX, pb.minY, pb.maxY, pb.minZ, pb.maxZ, ...this.modulesGroup.children.filter(m => !m.userData?.addedCross)
+      .map(m => [m.uuid, ...m.position.toArray().map(v => Math.round(v * 100) + 0), ...m.quaternion.toArray().map(v => Math.round(v * 1e4) + 0)])]);
+  }
+
+  /**
+   * With the docks placed first and no other Layers (docksAlone): puts every other module where Cross Spine
+   * has it with the docks where they stood before (docksStood), so that placing the docks moves none of them.
+   * The docks stay where they are held.
+   * @returns {{ at: { x, y, z } }} a place in the spine's column
+   */
+  standAsWithoutDocks() {
+    const held = this.heldDocks;
+    const pose = (m, position, quaternion) => { m.position.copy(position); m.quaternion.copy(quaternion); m.updateMatrixWorld(true); };
+    for (const m of held.keys()) { const at = this.docksStood?.get(m); if (at) pose(m, at.position, at.quaternion); }
+    this.heldDocks = null;
+    try {
+      if (this.spineAlone?.key !== this.poseKey()) this.addStructures(true);
+      else for (const [m, position, quaternion] of this.spineAlone.poses) {
+        const from = m.position.clone(), turn = m.quaternion.clone();
+        if (held.has(m) || (from.distanceTo(position) < 1e-3 && turn.angleTo(quaternion) < 1e-4)) continue;
+        pose(m, position, quaternion);
+        this.noteLinedUp(m, from, turn);
+      }
+    } finally {
+      this.heldDocks = held;
+      this.keepHeldDocks();
+      for (const m of held.keys()) {
+        const plan = this.linedUp?.get(m)?.plan, planMod = plan && this.currentPlan?.modules?.find(p => p.index === m.userData?.index);
+        if (planMod) Object.assign(planMod, { position: { ...plan.position } }, plan.rotation && { rotation: { ...plan.rotation } });
+        this.linedUp?.delete(m);
+      }
+    }
+    return { at: this.spineAlone.at };
+  }
+
   /**
    * Cross Spine: one upright spine of new crosses (crossToAdd) through the station's middle, with the
    * structure modules that already stand in line with it as part of it, and arms from it to the modules
@@ -1620,19 +1658,22 @@ export class StationViewer {
    * Cross Spine turns any, the habitats with their shortest side to it (turnHabitatsToSpine), and moves any: those that do not line up with it, to where the last cross of
    * their arm is (lineUpModules; not the docks placed first). No cross is added that is not part of a chain between two separate modules.
    * The crosses stay in the plot and out of every docking lane.
+   * @param {boolean} [onlyMove] only move the modules, without adding any cross
    */
-  addStructures() {
+  addStructures(onlyMove = false) {
     const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
     const wants = (id) => getDecoratorSteps().some(s => s.decoratorId === id);
     const crosses = this.modulesGroup.children.filter(m => !m.userData?.addedCross && /^struct_[a-z]+_cross_01(_macro)?$/i.test(m.userData?.macro || ''));
     const only = wants(CROSS_SPINE) && crosses.length === 1 ? crosses[0] : null;
     const { macro, size } = this.crossToAdd(only);
     const room = { min: { x: pb.minX, y: pb.minY, z: pb.minZ }, max: { x: pb.maxX, y: pb.maxY, z: pb.maxZ } };
+    // (with only Docks in the Layers: every other module where Cross Spine has it without them)
+    const alone = this.heldDocks && this.docksAlone() ? this.standAsWithoutDocks() : null, allFixed = !!alone;
     const read = () => this.modulesGroup.children.filter(m => !m.userData?.addedCross).map(m => {
       const dots = (m.getObjectByName('module_snaps_group')?.children || []).filter(d => d.userData?.isSnapPoint);
       return {
         key: m,
-        fixed: !!this.heldDocks?.has(m),
+        fixed: allFixed || !!this.heldDocks?.has(m),
         structure: /^struct_/i.test(m.userData?.macro || ''),
         box: this.getModuleWorldBoundingBox(m),
         snaps: dots.map(d => ({ position: d.getWorldPosition(new THREE.Vector3()), normal: this.getSnapWorldNormal(m, d) })),
@@ -1642,9 +1683,13 @@ export class StationViewer {
     });
     let modules = read();
     const turned = (spine) => (this.turnHabitatsToSpine(spine) ? (modules = read()) : null);
-    const found = wants(CROSS_SPINE) ? placeCrossSpine(modules, room, size, modules.findIndex(m => m.key === only), turned) : placeJoiningCrosses(modules, room, size);
+    const before = wants(CROSS_SPINE) && !this.heldDocks ? this.poseKey() : null;
+    const found = alone ? placeCrossSpine(modules, room, size, modules.findIndex(m => m.key === only), null, alone.at) :
+      wants(CROSS_SPINE) ? placeCrossSpine(modules, room, size, modules.findIndex(m => m.key === only), turned) : placeJoiningCrosses(modules, room, size);
     if (wants(CROSS_SPINE)) console.log(`[StationViewer] Cross Spine: ${found.spine} new crosses and ${found.used.length} structure modules of the station's in the spine, ${found.attached} modules or parts attached, ${found.squared} of them moved to a square arm (${found.moves.length} modules moved) and ${found.fitted} by stepped arms (${found.hull} flush against the hull; steps up to ${Math.round(found.shift)} m)`);
     if (found.moves?.length) this.lineUpModules(found.moves.map(({ i, by }) => ({ m: modules[i].key, by })));
+    if (before) this.spineAlone = { key: before, at: found.at, poses: this.modulesGroup.children.filter(m => !m.userData?.addedCross).map(m => [m, m.position.clone(), m.quaternion.clone()]) };
+    if (onlyMove) return null;
     if (wants(CROSS_SPINE) && wants(ADD_STRUCTURES)) {
       const by = new Map(found.moves.map(q => [q.i, q.by])), add = (p, d) => ({ x: p.x + d.x, y: p.y + d.y, z: p.z + d.z });
       const stand = modules.map((m, i) => { const d = by.get(i), box = (b) => ({ min: add(b.min, d), max: add(b.max, d) }); return d ? { ...m, box: box(m.box), lanes: m.lanes.map(box), snaps: m.snaps.map(s => ({ ...s, position: add(s.position, d) })) } : m; });
@@ -6208,7 +6253,8 @@ export class StationViewer {
    * A placement that a later decorator replaces is not worked out. Nothing in Blueprint mode, and
    * without decorators every module stays where it is (only crosses a layout added leave).
    * With Docks in the Layers, wherever that card is, the docks are placed before all of these, by
-   * their own settings, and none of these moves them (placeDocksFirst).
+   * their own settings, and none of these moves them (placeDocksFirst). With Cross Spine and only Docks in
+   * the Layers, without a pattern, the docks and piers are all that is placed (docksAlone).
    */
   processDecorators(steps = getDecoratorSteps()) {
     // (the station is arranged and measured without the added crosses; they go in anew at the end)
@@ -6230,14 +6276,27 @@ export class StationViewer {
     }
     console.log(`[StationViewer] Processing decorators in order: ${steps.map(s => s.name).join(' > ')}`);
 
+    if (!this.docksAlone(steps)) this.docksStood = null;
     // A pattern layout turned the modules; the clusters start from the blueprint's rotations
-    if (this.lastLayoutArgs?.key === 'pattern' && placing === 'clusters') this.restoreBlueprintRotations();
+    if (this.lastLayoutArgs?.key === 'pattern' && placing === 'clusters' && !this.docksAlone(steps)) this.restoreBlueprintRotations();
     if (placing === 'pattern') this.applyLayoutBehavior('pattern', 'Station Pattern');
+    else if (this.docksAlone(steps)) {
+      const docks = this.modulesGroup.children.filter(m => m.userData?.macro && isDockOrPierModule(m));
+      if (!docks.every(m => this.docksStood?.has(m))) this.docksStood = new Map(docks.map(m => [m, { position: m.position.clone(), quaternion: m.quaternion.clone() }]));
+      this.placeDocksFirst('', true);
+    }
     else if (placing) this.applyLayoutBehavior('clusters', 'Category Clusters');
     else this.heldDocks = null;
     if (moveTo) this.anchorStation(moveTo.key);
     if (this.wantsAddedCrosses()) this.addStructures();
     this.updatePlotBoxViolations();
+  }
+
+  /** Whether the Layers only place the docks and piers, every other module left where it is: with Cross Spine, when they list nothing but Docks. */
+  docksAlone(steps = getDecoratorSteps()) {
+    const layers = steps.find(s => s.decoratorId === 'layers');
+    return !!layers && isDocks1Present() && steps.some(s => s.decoratorId === CROSS_SPINE) && !steps.some(s => isPatternDecorator(s.decoratorId)) &&
+      layers.elements.every(e => /dock/i.test(e.category || e.elementName || ''));
   }
 
   /**
@@ -6352,15 +6411,16 @@ export class StationViewer {
    * around them. The same docks and settings always give the same places. Without Docks there, or in
    * Blueprint mode, no docks are held.
    * @param {string} [layoutKey] the layout that follows
+   * @param {boolean} [alone] only the docks and piers: the mounts stay with the other modules
    */
-  placeDocksFirst(layoutKey = '') {
+  placeDocksFirst(layoutKey = '', alone = false) {
     this.heldDocks = null;
     if (isBlueprintModeActive() || layoutKey.includes('blueprint') || !isDocks1Present()) return;
     const modules = this.modulesGroup?.children || [];
     const docks = modules.filter(m => m.userData?.macro && isDockOrPierModule(m));
     if (!docks.length) return;
     const mounts = new Map();
-    for (const pier of docks.filter(isPierModule)) {
+    for (const pier of alone ? [] : docks.filter(isPierModule)) {
       const mount = modules.find(m => !mounts.has(m) && !docks.includes(m) && followsPier(m, pier, this));
       if (mount) mounts.set(mount, pier);
     }
@@ -7036,6 +7096,7 @@ export class StationViewer {
     if (this.modulesGroup.children.length === 0) return;
     this.highlightLayer(key, name);
     if (getDecoratorSteps().length === 0) return;
+    if (this.docksAlone()) { this.processDecorators(); return; }
 
     // When Layers order or behavior changes, re-apply active layout to place modules in updated Layers category order
     if (this.lastLayoutArgs) {

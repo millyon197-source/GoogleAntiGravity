@@ -293,8 +293,10 @@ function joinOn(grid, given) {
 export function placeCrossSpine(modules, room, size = CROSS, through = -1, turned = null, column = null) {
   const joined = partsOf(modules), parts = joined.count();
   const middle = Object.fromEntries(AXES.map(k => [k, (Math.min(...modules.map(m => m.box.min[k])) + Math.max(...modules.map(m => m.box.max[k]))) / 2]));
-  const box = modules[through]?.box, own = box ? Object.fromEntries(AXES.map(k => [k, (box.min[k] + box.max[k]) / 2])) : column;
-  const grids0 = gridsOf(modules, size), grids = grids0.filter(g => !own || offGrid(own, g.at, size) < NEAR);
+  const box = modules[through]?.box, own = column || (box ? Object.fromEntries(AXES.map(k => [k, (box.min[k] + box.max[k]) / 2])) : null);
+  const grids0 = gridsOf(modules, size);
+  // (column: a place of a spine there was, whose grid it is to be on exactly)
+  const grids = column ? [{ at: column, doors: [...new Map(grids0.flatMap(g => g.doors).filter(d => offGrid(d.c, column, size) < NEAR).map(d => [[d.i, d.c.x, d.c.y, d.c.z].join(), d])).values()] }] : grids0.filter(g => !own || offGrid(own, g.at, size) < NEAR);
   const doors = grids0.flatMap(g => g.doors.map(d => d.c.y)), levels = [Math.min(...doors), Math.max(...doors)];
   let best = null;
   // (at least two on the spine's own grid, if there are any; else all the arms are fitted)
@@ -317,7 +319,7 @@ export function placeCrossSpine(modules, room, size = CROSS, through = -1, turne
   if (!best) return own ? placeCrossSpine(modules, room, size, -1, turned) : { places: [], parts, left: parts, spine: 0, used: [], attached: 0, fitted: 0, squared: 0, moves: [], hull: 0, shift: 0 };
   // (as joined here, where a cross may be a few metres off a connection point, not measured anew)
   for (const i of best.met) joined.parent[joined.find(i)] = joined.find(best.met[0]);
-  return { places: best.places, parts, left: joined.count(), spine: best.spine, used: best.used, attached: best.attached, fitted: best.fitted, squared: best.squared, moves: best.moves, hull: best.hull, shift: best.shift };
+  return { places: best.places, parts, left: joined.count(), spine: best.spine, used: best.used, attached: best.attached, fitted: best.fitted, squared: best.squared, moves: best.moves, hull: best.hull, shift: best.shift, at: found.at };
 }
 
 /** Where a cross meets a module exactly at a connection point; those that face into it are none. */
@@ -481,7 +483,7 @@ function spineOn(grid, given) {
   const touched = () => new Set([...chosen].flatMap(c => [...(partsAt.get(c) || [])]));
   const before = [...chosen];
   const foot = crossBox(middleOf(id(column.i, column.from, column.k)), size), head = crossBox(middleOf(id(column.i, column.to, column.k)), size);
-  return { attached: touched().size, off: column.off, at: goes || middleOf(id(column.i, (column.from + column.to) >> 1, column.k)), spineBox: { min: foot.min, max: head.max }, finish };
+  return { attached: touched().size, off: column.off, at: middleOf(id(column.i, (column.from + column.to) >> 1, column.k)), spineBox: { min: foot.min, max: head.max }, finish };
 
   /** first: the parts to join before all others. */
   function finish(first = []) {
@@ -618,6 +620,8 @@ function spineOn(grid, given) {
     const by = (b, d) => ({ min: Object.fromEntries(AXES.map(k => [k, b.min[k] + d[k]])), max: Object.fromEntries(AXES.map(k => [k, b.max[k] + d[k]])) });
     const deep = ({ min: a, max: b }, { min: c, max: d }) => Math.min(Math.min(b.x, d.x) - Math.max(a.x, c.x), Math.min(b.y, d.y) - Math.max(a.y, c.y), Math.min(b.z, d.z) - Math.max(a.z, c.z));
     const lanesOf = (m) => m.lanes || [];
+    // (a part that is to stay is joined where it stands, if it lines up)
+    const stays = (part) => members.get(part).some(i => now[i].fixed), here = (d) => AXES.every(k => Math.abs(d[k]) < 0.5);
     /** The modules and crosses that a part could be moved into, by up to a cross and a half and a bit. */
     const aroundPart = (part) => {
       const own = members.get(part), mine = new Set(own);
@@ -628,7 +632,7 @@ function spineOn(grid, given) {
     /** Whether a part can be moved by d: into nothing it is not in already, and no more than a few metres (NEAR) deeper into a module that it is in. dip: how far into a lane, and a pier into what it touches. */
     const canMove = (part, d, { mods, crosses } = aroundPart(part), dip = 0) => {
       const own = members.get(part);
-      if (own.some(i => now[i].fixed)) return false;
+      if (stays(part) && !here(d)) return false;
       return own.every(i => {
         const m = now[i], b = by(m.box, d), lanes = lanesOf(m).map(l => by(l, d));
         if (AXES.some(k => b.min[k] < Math.min(room.min[k], m.box.min[k]) - 1 || b.max[k] > Math.max(room.max[k], m.box.max[k]) + 1)) return false;
@@ -640,7 +644,7 @@ function spineOn(grid, given) {
       });
     };
     const move = (part, d) => {
-      if (AXES.every(k => Math.abs(d[k]) < 0.01)) return;
+      if (stays(part) || AXES.every(k => Math.abs(d[k]) < 0.01)) return;
       for (const i of members.get(part)) {
         const m = now[i];
         now[i] = { ...m, box: by(m.box, d), lanes: lanesOf(m).map(l => by(l, d)), snaps: (m.snaps || []).map(q => ({ ...q, position: Object.fromEntries(AXES.map(k => [k, q.position[k] + d[k]])) })) };
@@ -695,8 +699,7 @@ function spineOn(grid, given) {
     };
     const join = (part) => {
       const own = members.get(part);
-      if (own.some(i => now[i].fixed)) return false;
-      const round = aroundPart(part);
+      const still = stays(part), round = aroundPart(part);
       // (a pier goes to the closest connection point there is; others into a lane only where there is no other)
       const pier = own.some(i => lanesOf(now[i]).length), byLane = pier || round.mods.some(o => lanesOf(o).length);
       for (const [flush, dip] of [...(pier ? [] : [[false, 0]]), ...(byLane ? [[false, DIP]] : []), [true, 0]]) {
@@ -707,7 +710,7 @@ function spineOn(grid, given) {
             if (x < 1 || y < 1 || z < 1 || x > n.x - 2 || y > n.y - 2 || z > n.z - 2) continue;
             const goal = id(x, y, z);
             const p = middleOf(goal), d = Object.fromEntries(AXES.map(k => [k, p[k] - c[k]]));
-            ways.push({ i, goal, d, by: Math.hypot(d.x, d.y, d.z) / 50 });
+            if (!still || here(d)) ways.push({ i, goal, d, by: Math.hypot(d.x, d.y, d.z) / 50 });
           }
         }
         if (!ways.length) continue;
