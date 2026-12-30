@@ -2518,8 +2518,8 @@ export class StationViewer {
   /**
    * The habitats that count as 400 m from side to side all stood square, and turned as the first of them
    * (in the plan's order) is, so that they are in line with each other and the crosses. Each turns about
-   * its own middle. One that would then reach into another module, a lane or past the plot is only stood
-   * square, or left as it is.
+   * its own middle. They may reach into each other, as those packed 400 m apart both ways do; one that
+   * would reach into any other module, a lane or past the plot is only stood square, or left as it is.
    */
   alignHabitats() {
     const up = new THREE.Vector3(0, 1, 0), quarter = new THREE.Quaternion().setFromAxisAngle(up, Math.PI / 2);
@@ -2562,18 +2562,14 @@ export class StationViewer {
     const lanes = [...boxes.keys()].filter(isPierModule).flatMap(p => (getPierClampTunnelShapes(p, pb, this) || []).flatMap(t => t.pieces));
     let turned = habitats.filter(h => h.turns.length > 1);
     turned.forEach(stand);
-    // all at once, as those side by side can only turn together; then back with those that hit something,
-    // first the ones that hit what has not turned
+    const alike = new Set(habitats.map(h => h.m)), others = [...boxes].filter(([o]) => !alike.has(o));
     while ((turned = turned.filter(h => h.turns.length > 1)).length) {
-      const turning = new Set(turned.map(h => h.m));
-      const hits = (h, others) => {
+      const hits = (h) => {
         const now = boxes.get(h.m), was = before.get(h.m);
         const worse = (o, wasO, slack) => deep(now, o) > Math.max(slack, deep(was, wasO) + 0.5);
-        return past(now) > Math.max(0.5, past(was) + 0.5) || lanes.some(l => worse(l, l, 0.5)) || others.some(([o, b]) => o !== h.m && worse(b, before.get(o), 8));
+        return past(now) > Math.max(0.5, past(was) + 0.5) || lanes.some(l => worse(l, l, 0.5)) || others.some(([, b]) => worse(b, b, 8));
       };
-      const all = [...boxes], still = all.filter(([o]) => !turning.has(o));
-      let back = turned.filter(h => hits(h, still));
-      if (!back.length) back = turned.filter(h => hits(h, all)).slice(-1);
+      const back = turned.filter(hits);
       if (!back.length) break;
       for (const h of back) { h.turns.pop(); stand(h); }
     }

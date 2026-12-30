@@ -32,8 +32,8 @@ assert.ok(odd.position.distanceTo(new THREE.Vector3(1000, 0, 0)) < 0.01, 'round 
 assert.strictEqual(Math.abs(v.currentPlan.modules[1].rotation.yaw), 90, 'in the plan too'); assert.deepStrictEqual([...v.linedUp.keys()], [odd]);
 v.putBackLinedUp(); assert.strictEqual(pose(), before, 'and back');
 
-// two corner to corner turn together, though neither could alone; one a few degrees off is stood square
-const pair = [add(H, -3000, 0, 0), add(H, -3000, 575, 0)].map((m, i) => { m.position.set(-3000 + 450 * i, 0, 3000 + 450 * i); return m; });
+// two packed 400 m apart both turn, though they then reach into each other; one a few degrees off is stood square
+const pair = [add(H, -3000, 0, 0), add(H, -3000, 575, 0)].map((m, i) => { m.position.set(-3000 + 400 * i, 0, 3000); return m; });
 const askew = add(H, -6000, -3000, 93.3);
 
 const was = pose();
