@@ -24,8 +24,9 @@ const SLACK = 8;
  */
 const DIP = 25;
 const FAR = 0x7fffffff;
-/** What a cross above or below another counts for in Cross Spine's arms, in crosses to the side: they go up only where they must. */
-const RISE = 4;
+/** What a cross above or below another counts for in Cross Spine's arms, in crosses to the side: they go up or down only
+ * where that is clearly shorter, as from an arm right above. */
+const RISE = 2;
 const AXES = ['x', 'y', 'z'];
 const mod = (v, cell) => ((v % cell) + cell) % cell;
 /** How far apart two places on a grid are, along one axis. */

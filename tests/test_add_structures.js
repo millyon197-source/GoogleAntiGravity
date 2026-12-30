@@ -111,6 +111,9 @@ function check(given, r, what, left) {
   // ... and from the closest arm: one behind another on its level takes the few crosses from there
   const behind = [...ring, cube(v3(3200, -2200, 0), 200), cube(v3(-3200, -2200, 0), 200)], bh = placeCrossSpine(behind, ROOM);
   check(behind, bh, 'one behind another', 1); assert.ok(bh.places.length - r.places.length <= 16 && climbs(bh) <= 2, `${bh.places.length - r.places.length} more, ${climbs(bh)} up`);
+  // ... also up or down, where that is much shorter: one right below the end of an arm takes one cross from there, not three from the spine
+  const under = [...ring, { key: 'under', box: { min: v3(1000, 0, -200), max: v3(1400, 400, 200) }, snaps: [{ position: v3(1200, 400, 0), normal: v3(0, 1, 0) }] }], un = placeCrossSpine(under, ROOM);
+  check(under, un, 'one under an arm', 1); assert.strictEqual(un.places.length, r.places.length + 1, 'one cross, from right above');
   // One off the line and higher: sideways first, up at the module's end
   const higher = [...ring, cube(v3(5130, 3270, 90), 200)], hi = placeCrossSpine(higher, ROOM); check(higher, hi, 'one higher up', 1);
   const last = hi.places.slice(-8), rises = last.map((p, i) => i && Math.abs(p.y - last[i - 1].y) > 200).filter(Boolean).length;
