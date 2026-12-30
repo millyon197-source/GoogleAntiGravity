@@ -352,8 +352,6 @@ export class StationViewer {
     // The canvas always fills its container; onWindowResize matches the drawing buffer to it
     Object.assign(this.renderer.domElement.style, { display: 'block', width: '100%', height: '100%' });
     this.renderer.setPixelRatio(window.devicePixelRatio);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     
@@ -928,43 +926,20 @@ export class StationViewer {
     }
   }
 
+  /**
+   * Even light on the station from every side, without colour or shadows: ambient light, and one weak
+   * directional light from each of the eight corners round it, so that a face turned any way gets nearly the
+   * same and the shapes still show. The metal parts take only the directional ones, which glint less the
+   * more they are spread. (The modules' own lamps are apart from these.)
+   */
   setupLighting() {
-    // Ambient fill light (cool nebula glow) - High Ambient
-    const ambientLight = new THREE.AmbientLight(0x22294A, 5.0);
-    this.scene.add(ambientLight);
-
-    // Camera headlight (directional light attached to camera with zero distance falloff)
-    const cameraLight = new THREE.DirectionalLight(0xffffff, 1.5);
-    this.camera.add(cameraLight);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 3.0));
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+      const light = new THREE.DirectionalLight(0xffffff, 0.6);
+      light.position.set(x, y, z).multiplyScalar(100000);
+      this.scene.add(light);
+    }
     this.scene.add(this.camera);
-
-    // Planetary blue-indigo glow from below - Brightened
-    const hemisphereLight = new THREE.HemisphereLight(0x3B4E8C, 0x060814, 2.0);
-    this.scene.add(hemisphereLight);
-
-    // Primary solar key light (intense white-orange star light) - Brightened
-    const sunLight = new THREE.DirectionalLight(0xFFEADB, 3.8);
-    sunLight.position.set(100000, 80000, 100000);
-    sunLight.castShadow = true;
-    
-    // Configure shadow map size for high quality
-    sunLight.shadow.mapSize.width = 2048;
-    sunLight.shadow.mapSize.height = 2048;
-    sunLight.shadow.camera.near = 100;
-    sunLight.shadow.camera.far = 500000;
-    
-    const d = 50000;
-    sunLight.shadow.camera.left = -d;
-    sunLight.shadow.camera.right = d;
-    sunLight.shadow.camera.top = d;
-    sunLight.shadow.camera.bottom = -d;
-
-    this.scene.add(sunLight);
-
-    // Opposing fill light to brighten the dark shadow sides of the modules
-    const fillLight = new THREE.DirectionalLight(0x6B7DFF, 4.0);
-    fillLight.position.set(-100000, -80000, -100000);
-    this.scene.add(fillLight);
   }
 
 
