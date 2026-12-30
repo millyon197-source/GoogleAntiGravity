@@ -94,6 +94,16 @@ function check(mods, r, what, left) {
   for (let i = 0; i < 12; i++) { const a = i % 4; ring.push(cube(v3([1600, 0, -1600, 0][a], i * 400 - 2200, [0, 1600, 0, -1600][a]), 200)); }
   const { r, S } = spined(ring, 'round the middle', 1);
   assert.deepStrictEqual([S[0].x, S[0].z, S.length, r.attached], [0, 0, 12, 12], 'at the bounding centre, as high as the modules, each with an arm');
+  // Arms go sideways: each on the level of its module, straight out, with none above another but the spine's
+  const climbs = (q, by = 1) => { const o = q.places.slice(q.spine); return o.filter(p => o.some(t => Math.abs(t.y - p.y - 400) < by && Math.abs(t.x - p.x) < by && Math.abs(t.z - p.z) < by)).length; };
+  assert.ok(climbs(r) === 0 && r.places.every(p => p.x === 0 || p.z === 0), 'straight arms');
+  // ... and from the closest arm: one behind another on its level takes the few crosses from there
+  const behind = [...ring, cube(v3(3200, -2200, 0), 200), cube(v3(-3200, -2200, 0), 200)], bh = placeCrossSpine(behind, ROOM);
+  check(behind, bh, 'one behind another', 1); assert.ok(bh.places.length - r.places.length <= 16 && climbs(bh) === 0, `${bh.places.length - r.places.length} more, ${climbs(bh)} up`);
+  // One off the line and higher: sideways first, up at the module's end
+  const higher = [...ring, cube(v3(5130, 3270, 90), 200)], hi = placeCrossSpine(higher, ROOM); check(higher, hi, 'one higher up', 1);
+  const last = hi.places.slice(-8), rises = last.map((p, i) => i && Math.abs(p.y - last[i - 1].y) > 200).filter(Boolean).length;
+  assert.ok(hi.fitted === 1 && rises <= 3, `${rises} up`);
   // A module in the middle: beside it, whole
   const filled = [...ring, cube(v3(0, 200, 0), 200)], b = spined(filled, 'the middle taken', 1);
   assert.strictEqual(Math.hypot(b.S[0].x, b.S[0].z), 400, 'the nearest clear column'); assert.ok(b.S.length >= 11);
@@ -108,7 +118,7 @@ function check(mods, r, what, left) {
   // One to go through: its column, wherever it is, and also between modules that shut it in
   const lone = [...ring, own(v3(-2800, 600, 1200))], g = placeCrossSpine(lone, ROOM, undefined, 12);
   check(lone, g, 'through the one', 1);
-  assert.ok(g.used.includes(12) && g.places.slice(0, g.spine).every(p => p.x === -2800 && p.z === 1200) && g.spine >= 10, 'the spine is in its column');
+  assert.ok(g.used.includes(12) && g.places.slice(0, g.spine).every(p => p.x === -2800 && p.z === 1200) && g.spine >= 9, 'the spine is in its column');
   const pressed = [...ring, own(v3(-2800, 600, 1200)), cube(v3(-2800, 1000, 1200), 200, { snaps: [] }), cube(v3(-2800, 200, 1200), 200, { snaps: [] })];
   const h = placeCrossSpine(pressed, ROOM, undefined, 12); assert.strictEqual(h.hull, 2); check(pressed, h, 'shut in above and below', 1); assert.deepStrictEqual([h.used, h.spine], [[12], 0]);
   // (on a grid with nothing else: all its arms are fitted)
