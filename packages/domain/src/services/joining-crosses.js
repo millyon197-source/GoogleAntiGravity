@@ -21,6 +21,12 @@ const SLACK = 8;
 const FAR = 0x7fffffff;
 /** What a cross above or below another counts for in Cross Spine's arms, in crosses to the side: they go up only where they must. */
 const RISE = 4;
+/** How far Cross Spine's arms keep from the modules they do not end at, where there is a way to (m); */
+const CLEAR = 50;
+/** what a cross nearer than that to one counts for more, in crosses: how long a way round it is worth; */
+const CROWDED = 8;
+/** and within what distances the more open way is taken: where it is a cross longer at most, and where it is no longer. */
+const OPEN = [200, 400];
 const AXES = ['x', 'y', 'z'];
 const mod = (v, cell) => ((v % cell) + cell) % cell;
 /** How far apart two places on a grid are, along one axis. */
@@ -133,11 +139,17 @@ function cellsOn(at, room, size) {
 
   // What stands in each place: nothing (0), one module (its number + 1), or more, a lane or a cross (-1)
   const taken = new Int32Array(count);
-  const fill = (b, slack, what) => {
+  const within = (b, slack, each) => {
     const range = (k) => [Math.max(0, Math.floor((b.min[k] + slack - size[k] / 2 - lo[k]) / size[k]) + 1), Math.min(n[k] - 1, Math.ceil((b.max[k] - slack + size[k] / 2 - lo[k]) / size[k]) - 1)];
     const [x0, x1] = range('x'), [y0, y1] = range('y'), [z0, z1] = range('z');
-    for (let k = z0; k <= z1; k++) for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) { const c = id(i, j, k); taken[c] = taken[c] && taken[c] !== what ? -1 : what; }
+    for (let k = z0; k <= z1; k++) for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) each(id(i, j, k));
   };
+  const fill = (b, slack, what) => within(b, slack, c => { taken[c] = taken[c] && taken[c] !== what ? -1 : what; });
+  /** How many modules each place is close to: nearer than CLEAR, and than each of OPEN. crowd adds one, or with -1 takes it off. */
+  const close50 = new Int16Array(count), open = OPEN.map(() => new Int16Array(count));
+  const crowd = (b, by = 1) => { within(b, -CLEAR, c => { close50[c] += by; }); OPEN.forEach((far, i) => within(b, -far, c => { open[i][c] += by; })); };
+  /** What a cross in a place counts for, besides itself. */
+  const extra = (c) => CROWDED * close50[c] + (open[0][c] ? 1 : 0);
   /** How many crosses it takes to each place (need), from those given, past what is shut. */
   const need = new Int32Array(count);
   // (rise: what one above or below another counts for)
@@ -153,31 +165,32 @@ function cellsOn(at, room, size) {
       for (let a = 0; a < level.length; a++) {
         const c = level[a];
         if (need[c] !== l) continue;
-        if (goals && last === FAR && goals[c]) last = l + 16;
-        for (let b = 0; b < 6; b++) { const q = c + steps[b], d = l + costs[b]; if (need[q] > d && !shut[q]) { need[q] = d; (levels[d] ||= []).push(q); } }
+        if (goals && last === FAR && goals[c]) last = l + 16 + CROWDED;
+        for (let b = 0; b < 6; b++) { const q = c + steps[b]; if (shut[q]) continue; const d = l + costs[b] + extra(q); if (need[q] > d) { need[q] = d; (levels[d] ||= []).push(q); } }
       }
       levels[l] = null;
     }
   };
   const close = () => { for (let k = 0; k < n.z; k++) for (let j = 0; j < n.y; j++) for (let i = 0; i < n.x; i += j % (n.y - 1) && k % (n.z - 1) ? n.x - 1 : 1) taken[id(i, j, k)] = -1; };
-  /** The next place on the way back from one: up or down first, so that an arm goes sideways from where it starts; then straight on. */
+  /** The next place on the way back from one: up or down first, so that an arm goes sideways from where it starts; then the most open; then straight on. */
   const wayBack = (c, step, rise, first = () => false) => {
-    const back = steps.map((d, b) => [c + d, b === 2 || b === 3 ? rise : 1]).filter(([q, w]) => need[q] === need[c] - w).map(([q]) => q);
-    return back.find(first) ?? back.find(q => Math.abs(q - c) === n.x) ?? back.find(q => q - c === step) ?? back[0];
+    const back = steps.map((d, b) => [c + d, b === 2 || b === 3 ? rise : 1]).filter(([q, w]) => need[q] === need[c] - w - extra(c)).map(([q]) => q);
+    const least = Math.min(...back.map(q => open[1][q])), widest = back.filter(q => open[1][q] === least);
+    return back.find(first) ?? back.find(q => Math.abs(q - c) === n.x) ?? widest.find(q => q - c === step) ?? widest[0];
   };
-  return { lo, n, count, steps, id, cellOf, middleOf, taken, fill, close, need, spreadPast, wayBack };
+  return { lo, n, count, steps, id, cellOf, middleOf, taken, fill, close, crowd, need, spreadPast, wayBack };
 }
 
 /**
  * The places of one grid: which are shut, which are doors (a cross there meets a module) and to what
  * (find's number for the module), and spread, which works out how many crosses it takes to each place
- * (need) from those given. Null when fewer than two (or least) can be joined on it.
+ * (need) from those given. apart: so that they keep away from the modules (CLEAR). Null when fewer than two (or least) can be joined on it.
  */
-function spaceOn(grid, { modules, places, find, room, size, least = 2, rise = 1 }) {
+function spaceOn(grid, { modules, places, find, room, size, least = 2, rise = 1, apart = false }) {
   const cells = cellsOn(grid.at, room, size);
   if (!cells) return null;
-  const { lo, n, count, steps, id, cellOf, middleOf, taken, fill, close, need, spreadPast, wayBack } = cells;
-  modules.forEach((m, i) => { fill(m.box, SLACK, i + 1); for (const l of m.lanes || []) fill(l, 0, -1); });
+  const { lo, n, count, steps, id, cellOf, middleOf, taken, fill, close, crowd, need, spreadPast, wayBack } = cells;
+  modules.forEach((m, i) => { if (apart) crowd(m.box); fill(m.box, SLACK, i + 1); for (const l of m.lanes || []) fill(l, 0, -1); });
   close();
   for (const p of places) fill(crossBox(p, size), 1, -1);
 
@@ -272,6 +285,9 @@ function joinOn(grid, given) {
  * in line with it, is part of the spine: no cross goes there, and each metre of such in a column makes
  * up for one off the middle.
  *
+ * The arms keep CLEAR of every module but the one they end at, and take the more open way; nearer to one
+ * only where any other way is much longer (CROWDED for each such cross) or there is none.
+ *
  * With a cross of the station's own to go through, the spine is the column that one stands in, wherever
  * it is; only when nothing could be attached to that is it as if none were given.
  * @param {Array<object>} modules as placeJoiningCrosses'; structure: whether it is one
@@ -346,7 +362,7 @@ function sidesOf(m, size) {
  *   from: the place of the cross it starts at, or -1
  */
 function fitArm(door, { cells, tree, starts }, { modules, size, crosses }) {
-  const { lo, n, id, cellOf, middleOf, steps, taken, fill, close, need, spreadPast, wayBack } = cells;
+  const { lo, n, id, cellOf, middleOf, steps, taken, fill, close, crowd, need, spreadPast, wayBack } = cells;
   const first = tree.length ? tree : starts;
   let near = null;
   for (const c of first) { const p = middleOf(c), d = AXES.reduce((t, k) => t + Math.abs(p[k] - door[k]), 0); if (!near || d < near.d) near = { p, d }; }
@@ -358,13 +374,15 @@ function fitArm(door, { cells, tree, starts }, { modules, size, crosses }) {
   });
   if (AXES.some((k, a) => g[a] < 1 || g[a] > n[k] - 2)) return null;
   const goal = id(...g), at = middleOf(goal), d = Object.fromEntries(AXES.map(k => [k, door[k] - at[k]]));
+  const undo = cells.crowded ||= [];
   const isTree = new Set(tree), others = crosses.filter(p => !tree.some(c => AXES.every(k => Math.abs(middleOf(c)[k] - p[k]) < 1)));
   // Clear wherever a cross could be along its way; or else clear as they are on the grid, on the door's or
   // halfway, if the arm then turns out to be
   for (const [from0, to] of [[0, 1], [0, 0], [1, 1], [0.5, 0.5]]) {
     const swept = (b) => ({ min: Object.fromEntries(AXES.map(k => [k, b.min[k] - Math.max(d[k] * from0, d[k] * to)])), max: Object.fromEntries(AXES.map(k => [k, b.max[k] - Math.min(d[k] * from0, d[k] * to)])) });
     taken.fill(0);
-    for (const m of modules) { fill(swept(m.box), SLACK, 1); for (const l of m.lanes || []) fill(swept(l), 0, 1); }
+    for (const b of undo.splice(0)) crowd(b, -1);
+    for (const m of modules) { const b = swept(m.box); crowd(b); undo.push(b); fill(b, SLACK, 1); for (const l of m.lanes || []) fill(swept(l), 0, 1); }
     for (const p of others) fill(swept(crossBox(p, size)), SLACK, 1);
     close();
     taken[goal] = 0;
@@ -402,7 +420,7 @@ function fitArm(door, { cells, tree, starts }, { modules, size, crosses }) {
  * takes off what hangs loose, and gives the crosses, or null when fewer than two parts are attached.
  */
 function spineOn(grid, given) {
-  const space = spaceOn(grid, { ...given, rise: RISE });
+  const space = spaceOn(grid, { ...given, rise: RISE, apart: true });
   if (!space) return null;
   const { modules, find, partOf, room, size, middle, own: goes, levels } = given, { n, lo, id, cellOf, middleOf, steps, shut, doorsOf, partsAt, need, spread, wayBack, nearest } = space;
   // (the place of the one it is to go through)
@@ -536,10 +554,12 @@ function spineOn(grid, given) {
             const arm = fitArm(c, from, there);
             if (!arm) continue;
             if (p) arm.from = at < tree.length ? tree[at] : -1;
+            // (too close to any but the one it ends at)
+            const close = arm.places.some((q, n) => { const b = crossBox(q, size); return modules.some((m, j) => (j !== i || n < arm.places.length - 1) && overlap(m.box, b, -CLEAR)); });
             const cost = arm.length + Math.max(0, arm.shift - 140) / 10;
-            if (!best || cost < best.cost) best = { ...arm, i, cost };
+            if (!best || cost < best.cost) best = { ...arm, i, cost, close };
           }
-          if (best && best.shift <= 140) break;
+          if (best && best.shift <= 140 && !best.close) break;
         }
         if (!best) return false;
         fitted.push(...best.places); crosses.push(...best.places); met.push(best.i);
@@ -649,12 +669,19 @@ function spineOn(grid, given) {
       if (off.length && off.every(d => AXES.every(k => Math.abs(d[k] - off[0][k]) < 0.5)) && canMove(part, off[0])) move(part, off[0]);
     }
     // Those off the grid
-    const cells = cellsOn(grid.at, room, size), { taken, fill, close, need, spreadPast } = cells;
+    const cells = cellsOn(grid.at, room, size), { taken, fill, close, crowd, need, spreadPast } = cells;
+    for (const m of now) crowd(m.box);
     const starts = start.filter(q => !chosen.has(q));
     /** How far each place is from the closest cross, past all modules but those of the part, which are where d puts them, if given. */
+    // (what is close to what is counted without the part, or where d puts it, up to the next look: unlook)
     const marked = new Uint8Array(cells.count);
+    let unlook = () => {};
     const look = (part, goals, d, goal) => {
-      const mine = new Set(members.get(part));
+      const mine = new Set(members.get(part)), without = [...mine].map(i => now[i].box), at = d ? without.map(b => by(b, d)) : [];
+      unlook();
+      for (const b of without) crowd(b, -1);
+      for (const b of at) crowd(b);
+      unlook = () => { for (const b of at) crowd(b, -1); for (const b of without) crowd(b); unlook = () => {}; };
       taken.fill(0);
       now.forEach((m, i) => {
         if (mine.has(i) && !d) return;
@@ -700,8 +727,14 @@ function spineOn(grid, given) {
         const goals = ways.map(w => w.goal);
         look(part, goals);
         const tries = ways.filter(w => need[w.goal] < FAR).map(w => ({ ...w, cost: need[w.goal] + w.by }));
-        let looks = 0;
-        for (const { i, goal, d } of tries.sort((a, b) => a.cost - b.cost).slice(0, 200)) {
+        let looks = 0, best = null;
+        // How many crosses are too close to the part where d puts it, of its way and of those there are, but for the last
+        const tooClose = (way, goal, d) => {
+          const boxes = own.map(i => by(now[i].box, d)), last = crossBox(middleOf(goal), size), near = (q) => boxes.some(b => deep(b, q) > -CLEAR);
+          return way.filter(c => c !== goal && near(crossBox(middleOf(c), size))).length + round.crosses.filter(q => deep(q, last) < 1 && near(q)).length;
+        };
+        for (const { i, goal, d, cost } of tries.sort((a, b) => a.cost - b.cost).slice(0, 200)) {
+          if (best && cost >= best.cost) break;
           if (!canMove(part, d, round)) continue;
           // (the last cross may reach into the box of the module it is at, which can be past its connection point)
           const meets = (way) => way.some(c => { const q = crossBox(middleOf(c), size); return own.some(j => (c !== goal || j !== i) && (deep(by(now[j].box, d), q) > SLACK || lanesOf(now[j]).some(l => deep(by(l, d), q) > 0.5))) || (c === goal && lanesOf(now[i]).some(l => deep(by(l, d), q) > 0.5)); });
@@ -713,10 +746,17 @@ function spineOn(grid, given) {
             const bad = !way || meets(way);
             if (bad) { look(part, goals); continue; }
           }
-          for (const c of way) chosen.add(c);
-          squareJoints.set(goal, (squareJoints.get(goal) || 0) + 1);
-          move(part, d);
-          squared.set(part, i);
+          const all = cost + CROWDED * tooClose(way, goal, d);
+          if (!best || all < best.cost) best = { cost: all, way, goal, d, i };
+        }
+        unlook();
+        if (best) {
+          for (const c of best.way) chosen.add(c);
+          squareJoints.set(best.goal, (squareJoints.get(best.goal) || 0) + 1);
+          for (const i of own) crowd(now[i].box, -1);
+          move(part, best.d);
+          for (const i of own) crowd(now[i].box);
+          squared.set(part, best.i);
           if (flush) hulls++;
           return true;
         }
