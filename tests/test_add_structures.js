@@ -9,49 +9,74 @@ const cube = (p, h = 300, more = {}) => ({
   snaps: K.flatMap(k => [-1, 1].map(s => ({ position: { ...p, [k]: p[k] + h * s }, normal: { ...v3(0, 0, 0), [k]: s } }))), ...more
 });
 const ROOM = { min: v3(-8000, -8000, -8000), max: v3(8000, 8000, 8000) };
-const at = (c, k, s) => ({ ...c, [k]: c[k] + 200 * s });
 const same = (a, b) => K.every(k => Math.abs(a[k] - b[k]) < 10);
 const over = (a, b, slack) => K.every(k => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > slack);
-/** Clear of all, in the room, and (exact) every module and cross joined into one, point to point. */
-function check(mods, r, what, exact = true) {
+const meet = (a, b) => a.snaps.some(s => b.snaps.some(t => same(s.position, t.position) && K.reduce((n, k) => n + s.normal[k] * t.normal[k], 0) < -0.9));
+/** The things joined to each other, as a number for each. */
+const groups = (all) => {
+  const g = all.map(() => -1);
+  all.forEach((_, i) => { if (g[i] >= 0) return; g[i] = i; for (const a of (function* () { const q = [i]; for (const x of q) { yield x; all.forEach((m, j) => { if (g[j] < 0 && meet(all[x], m)) { g[j] = i; q.push(j); } }); } })()) void a; });
+  return g;
+};
+/** No cross hangs loose: each has two connections or more, and each chain joins modules that were separate. */
+function attached(mods, crosses, what) {
+  const was = groups(mods), chain = groups(crosses);
+  crosses.forEach((c, i) => {
+    assert.ok([...mods, ...crosses].filter(m => m !== c && meet(c, m)).length >= 2, `${what}: every cross goes on at two sides`);
+    const ends = new Set(mods.flatMap((m, j) => (crosses.some((d, k) => chain[k] === chain[i] && meet(d, m)) ? [was[j]] : [])));
+    assert.ok(ends.size >= 2, `${what}: every chain joins two separate parts`);
+  });
+  return new Set(groups([...mods, ...crosses]).slice(0, mods.length)).size;
+}
+/** Clear of all, in the room, attached; and how many separate parts are left. */
+function check(mods, r, what, left) {
   const before = JSON.stringify(mods), C = r.places.map(p => cube(p, 200));
-  assert.strictEqual(new Set(r.places.map(p => JSON.stringify(p))).size, C.length, `${what}: one cross per place`);
   C.forEach((c, i) => {
     for (const m of mods) { assert.ok(!over(c.box, m.box, 9), `${what}: clear of the modules`); for (const l of m.lanes || []) assert.ok(!over(c.box, l, 0.5), `${what}: out of the lanes`); }
     for (const d of C.slice(i + 1)) assert.ok(!over(c.box, d.box, 1), `${what}: clear of each other`);
     assert.ok(K.every(k => c.box.min[k] >= ROOM.min[k] - 1 && c.box.max[k] <= ROOM.max[k] + 1), `${what}: in the plot`);
   });
-  if (exact) {
-    const all = [...mods, ...C], seen = new Set([0]), queue = [0];
-    for (const i of queue) all.forEach((m, j) => { if (!seen.has(j) && m.snaps.some(s => all[i].snaps.some(t => same(s.position, t.position)))) { seen.add(j); queue.push(j); } });
-    assert.strictEqual(seen.size, all.length, `${what}: all joined`);
-    assert.deepStrictEqual([r.near, r.apart], [0, 0]);
-  }
+  assert.strictEqual(attached(mods, C, what), r.left, `${what}: the parts left`);
+  if (left !== undefined) assert.strictEqual(r.left, left, what);
   assert.strictEqual(JSON.stringify(mods), before);
 }
 {
   const row = [cube(v3(0, 0, 0)), cube(v3(1400, 0, 0))], r = placeJoiningCrosses(row, ROOM);
   assert.deepStrictEqual(r.places.map(p => [p.x, p.y, p.z]).sort((a, b) => a[0] - b[0]), [[500, 0, 0], [900, 0, 0]], 'the shortest chain');
-  check(row, r, 'two');
+  check(row, r, 'two', 1);
   const joined = placeJoiningCrosses([cube(v3(0, 0, 0)), cube(v3(600, 0, 0))], ROOM);
-  assert.deepStrictEqual([joined.places.length, joined.parts], [0, 1], 'joined already: nothing to add');
+  assert.deepStrictEqual(joined, { places: [], parts: 1, left: 1 }, 'joined already: nothing to add');
   for (const none of [[], [cube(v3(0, 0, 0))]]) assert.strictEqual(placeJoiningCrosses(none, ROOM).places.length, 0);
-  // A wall between them, and a lane: the chain goes round
-  const wall = { key: 'wall', box: { min: v3(1200, -900, -900), max: v3(1600, 900, 900) }, snaps: [{ position: v3(1200, 0, 0), normal: v3(-1, 0, 0) }] };
-  const three = [cube(v3(0, 0, 0)), wall, cube(v3(2800, 0, 0), 300, { lanes: [{ min: v3(1900, 300, -900), max: v3(3700, 6000, 900) }] })];
-  // (the cube's grid: 500 + 400 n; the wall's: 1000 = 200 off it, so it is only nearly met)
-  const round = placeJoiningCrosses(three, ROOM); check(three, round, 'a wall', false);
-  assert.strictEqual(round.apart, 0); assert.strictEqual(round.near, 1);
+  // Off every grid of the other's: no chain could end at both, so there is none
+  const odd = [cube(v3(0, 0, 0)), cube(v3(1430, 70, 110))], no = placeJoiningCrosses(odd, ROOM);
+  assert.deepStrictEqual(no, { places: [], parts: 2, left: 2 }, 'nothing that ends short of a module');
+  // Two pairs, each on a grid of its own: each joined on its own
+  const pairs = [...row, cube(v3(130, 3070, 50)), cube(v3(1530, 3070, 50))];
+  const two = placeJoiningCrosses(pairs, ROOM); check(pairs, two, 'two grids', 2); assert.strictEqual(two.places.length, 4);
+  // One without connection points is joined to nothing
+  const bare = [...row, { key: 'bare', box: { min: v3(-300, 1700, -300), max: v3(300, 2300, 300) }, snaps: [] }];
+  check(bare, placeJoiningCrosses(bare, ROOM), 'no connection points', 2);
+  // A wall and a lane between them: the chain goes round
+  const wall = { key: 'wall', box: { min: v3(1200, -900, -900), max: v3(1600, 900, 900) }, snaps: [] };
+  const three = [cube(v3(0, 0, 0)), wall, cube(v3(3000, 0, 0), 300, { lanes: [{ min: v3(1900, 300, -900), max: v3(3700, 6000, 900) }] })];
+  check(three, placeJoiningCrosses(three, ROOM), 'a wall', 2);
   // Shut in: no way to it
   const shut = [cube(v3(0, 0, 0)), cube(v3(3000, 0, 0), 300, { lanes: [{ min: v3(1500, -1500, -1500), max: v3(4500, 1500, 1500) }] })];
-  const none = placeJoiningCrosses(shut, ROOM); assert.deepStrictEqual([none.places.length, none.parts, none.apart], [0, 2, 1]);
+  assert.deepStrictEqual(placeJoiningCrosses(shut, ROOM), { places: [], parts: 2, left: 2 });
+  // ... which does not keep others from being joined
+  const beside = [...shut, cube(v3(0, 4000, 0)), cube(v3(1400, 4000, 0))];
+  check(beside, placeJoiningCrosses(beside, ROOM), 'one shut in', 2);
   // A connection point that faces into its own module gets no cross in there
   const inward = [cube(v3(0, 0, 0)), cube(v3(2000, 0, 0))];
   for (const m of inward) for (const s of m.snaps) for (const k of K) s.normal[k] = -s.normal[k] || 0;
-  check(inward, placeJoiningCrosses(inward, ROOM), 'facing in', false);
-  const many = [];
-  for (let i = 0; i < 40; i++) many.push(cube(v3((i * 7 % 9 - 4) * 1600, (i * 5 % 7 - 3) * 2000, (i % 5 - 2) * 2400)));
-  const spread = placeJoiningCrosses(many, ROOM); check(many, spread, 'forty');
+  assert.strictEqual(placeJoiningCrosses(inward, ROOM).places.length, 0);
+  const many = [], mixed = [];
+  for (let i = 0; i < 40; i++) {
+    many.push(cube(v3((i * 7 % 9 - 4) * 1600, (i * 5 % 7 - 3) * 2000, (i % 5 - 2) * 2400)));
+    const d = i % 4 * 70; mixed.push(cube(v3((i * 7 % 9 - 4) * 1600 + d, (i * 5 % 7 - 3) * 2000 + d, (i % 5 - 2) * 2400)));
+  }
+  check(many, placeJoiningCrosses(many, ROOM), 'forty', 1);
+  const mix = placeJoiningCrosses(mixed, ROOM); check(mixed, mix, 'forty on four grids'); assert.ok(mix.left < mix.parts);
 }
 console.log('  ✓ crosses join the parts by short chains, clear of modules, lanes and the plot\'s edge');
 
@@ -77,14 +102,15 @@ v.precompileShaders = async () => {};
 v.getSnapWorldNormal = (m, d) => new THREE.Vector3(...d.userData.facing).applyQuaternion(m.quaternion);
 v.buildModuleSnapPoints = (m) => {
   const g = new THREE.Group(); g.name = 'module_snaps_group';
-  const h = /cross/.test(m.userData.macro) ? 200 : 300;
+  const h = 200;
   for (const s of cube(v3(0, 0, 0), h).snaps) { const d = new THREE.Object3D(); d.position.set(s.position.x, s.position.y, s.position.z); d.userData = { isSnapPoint: true, facing: K.map(k => s.normal[k]) }; g.add(d); }
   m.add(g);
 };
 v.loadModuleMesh = async (mod) => { await new Promise(r => setTimeout(r, 5)); return make(mod.macro, mod.index, 200); };
+const asBox = (m) => ({ snaps: m.getObjectByName('module_snaps_group').children.map(d => ({ position: d.getWorldPosition(new THREE.Vector3()), normal: v.getSnapWorldNormal(m, d) })) });
 ['prod_gen_hullparts_macro', 'hab_arg_l_01_macro', 'storage_arg_l_liquid_01_macro', 'prod_gen_water_macro', 'struct_arg_cross_01_macro'].forEach((macro, index) => {
-  const m = make(macro, index, macro.includes('cross') ? 200 : 300);
-  m.position.set(index * 1400 - 2000, index % 3 * 1600, index % 2 * 2000 + 700);
+  const m = make(macro, index, 200);
+  m.position.set(index * 1200 - 2400, index % 3 * 1600, index % 2 * 2000);
   m.userData.originalPosition.copy(m.position);
   v.buildModuleSnapPoints(m); v.modulesGroup.add(m);
   v.currentPlan.modules.push({ index, macro, position: { x: m.position.x, y: m.position.y, z: -m.position.z }, rotation: {} });
@@ -94,7 +120,8 @@ const pose = () => JSON.stringify(own.map(m => [...m.position.toArray(), ...m.qu
 const done = async () => { for (let i = 0; i < 200 && (i < 3 || v.addingCrosses); i++) await new Promise(r => setTimeout(r, 5)); };
 const sound = (what) => {
   const added = v.addedCrosses();
-  assert.ok(added.length > 0, `${what}: crosses added`);
+  if (/alone|cross-spine/.test(what)) assert.ok(added.length > 0, `${what}: crosses added`);
+  attached(own.map(asBox), added.map(asBox), what);
   assert.strictEqual(v.modulesGroup.children.length, own.length + added.length);
   assert.strictEqual(v.currentPlan.modules.length, own.length + added.length, `${what}: in the plan too`);
   assert.strictEqual(new Set(v.currentPlan.modules.map(m => m.index)).size, v.currentPlan.modules.length);

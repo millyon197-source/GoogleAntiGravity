@@ -1514,7 +1514,8 @@ export class StationViewer {
 
   /**
    * Add Structures: joins the station's modules by new crosses (struct_arg_cross_01), as they stand
-   * (placeJoiningCrosses): no module is moved or turned. The crosses stay in the plot and out of every
+   * (placeJoiningCrosses): no module is moved or turned, and no cross is added that is not part of a
+   * chain between two separate modules. The crosses stay in the plot and out of every
    * docking lane.
    */
   addStructures() {
@@ -1528,7 +1529,7 @@ export class StationViewer {
         lanes: isPierModule(m) ? (getPierClampTunnelShapes(m, pb, this) || []).flatMap(t => t.pieces) : []
       };
     }), { min: { x: pb.minX, y: pb.minY, z: pb.minZ }, max: { x: pb.maxX, y: pb.maxY, z: pb.maxZ } });
-    console.log(`[StationViewer] Add Structures: ${found.places.length} crosses join ${found.parts} separate parts (${found.near} of them not quite touching, ${found.apart} out of reach)`);
+    console.log(`[StationViewer] Add Structures: ${found.places.length} crosses, ${found.parts} separate parts now ${found.left}`);
     this.structuresFound = found;
     return this.addCrosses(found.places).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
   }
