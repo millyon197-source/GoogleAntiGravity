@@ -599,7 +599,8 @@ function spineOn(grid, given) {
    * them, each as one piece and the nearest first. The arm starts at the closest cross; of the places its
    * connection points (or, where none will do, the sides of its hull) could be moved to, the one that
    * takes the shortest arm and move. Never moved: a part with a module that is to stay (fixed), nor any
-   * into another module, a lane, a cross or the plot's wall, or deeper than it is already.
+   * into another module, a lane, a cross or the plot's wall, or more than a few metres (NEAR) deeper into one
+   * that it is in already.
    * And a part that is on the grid, but for a few metres, is moved by those.
    * @returns now: the modules as they then stand; squared: a module of each part joined so, by part;
    *   moves: how far each module is moved, by index; squareJoints: how many are joined at each place
@@ -618,15 +619,15 @@ function spineOn(grid, given) {
       const near = (b) => wide.some(w => deep(w, b) > 0);
       return { mods: now.filter((o, j) => !mine.has(j) && (near(o.box) || lanesOf(o).some(near))), crosses: [...chosen].map(c => crossBox(middleOf(c), size)).filter(near) };
     };
-    /** Whether a part can be moved by d: into nothing it is not in as deep already. */
+    /** Whether a part can be moved by d: into nothing it is not in already, and no more than a few metres (NEAR) deeper into a module that it is in. */
     const canMove = (part, d, { mods, crosses } = aroundPart(part)) => {
       const own = members.get(part);
       if (own.some(i => now[i].fixed)) return false;
       return own.every(i => {
         const m = now[i], b = by(m.box, d), lanes = lanesOf(m).map(l => by(l, d));
         if (AXES.some(k => b.min[k] < Math.min(room.min[k], m.box.min[k]) - 1 || b.max[k] > Math.max(room.max[k], m.box.max[k]) + 1)) return false;
-        const worse = (moved, was, o, slack) => { const q = deep(moved, o); return q > slack && q > deep(was, o) + 0.5; };
-        if (mods.some(o => worse(b, m.box, o.box, SLACK) || lanesOf(o).some(l => worse(b, m.box, l, 0.5)) || lanes.some((l, n) => worse(l, lanesOf(m)[n], o.box, 0.5)))) return false;
+        const worse = (moved, was, o, slack, more = 0.5) => { const q = deep(moved, o), had = deep(was, o); return q > slack && q > had + (had > slack ? more : 0.5); };
+        if (mods.some(o => worse(b, m.box, o.box, SLACK, NEAR) || lanesOf(o).some(l => worse(b, m.box, l, 0.5)) || lanes.some((l, n) => worse(l, lanesOf(m)[n], o.box, 0.5)))) return false;
         for (const q of crosses) { if (deep(b, q) > SLACK || lanes.some(l => deep(l, q) > 0.5)) return false; }
         return true;
       });

@@ -126,6 +126,16 @@ function check(given, r, what, left) {
   assert.deepStrictEqual([d.r.used.length, d.S[0].x, d.S[0].z], [4, 400, 0]);
   const notStructure = [...ring, cube(v3(0, -600, 0), 200)];
   assert.strictEqual(placeCrossSpine(notStructure, ROOM).used.length, 0, 'only structure modules');
+  // One with its connection points below, close above another, that is 74 m in the one over it already: moved
+  // aside to meet a cross there, though the grid is 5 m higher; not where that is more than a few metres
+  const boxed = (up) => {
+    const at = (y, h, snaps) => ({ key: y, box: { min: v3(2950, y, 216), max: v3(3450, y + h, 996) }, snaps: snaps.map(([sy, z, n]) => ({ position: v3(3200, sy, z), normal: v3(0, n, 0) })) }), y = 2400 - up;
+    const mods = [...ring, at(y, 500, [[y, 406, -1], [y, 806, -1]]), at(y + 426, 574, [[y + 1000, 606, 1]]), at(y - 628, 600, [[y - 628, 606, -1]])], q = placeCrossSpine(mods, ROOM);
+    const by = q.moves.find(m => m.i === 12)?.by;
+    return { by, met: !!by && mods[12].snaps.some(s => q.places.some(c => same(c, v3(s.position.x + by.x, s.position.y + by.y - 200, s.position.z + by.z), 1))) };
+  };
+  const tight = boxed(5);
+  assert.ok(tight.met && Math.abs(tight.by.y - 5) < 0.01, 'at a connection point, 5 m deeper'); assert.ok(!(boxed(15).by?.y > 10), 'not 15 m');
   // One to go through: its column, wherever it is, and also between modules that shut it in
   const lone = [...ring, own(v3(-2800, 600, 1200))], g = placeCrossSpine(lone, ROOM, undefined, 12);
   check(lone, g, 'through the one', 1);
