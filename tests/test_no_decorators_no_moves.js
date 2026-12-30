@@ -34,7 +34,7 @@ const all = () => {
 };
 all();
 // Each decorator still lays the station out, and the modules stay so when the last one is taken out
-for (const [id, k] of [['layers', 0], ['alignment-anchor', 1], ['station-pattern', 0], ['row-pattern', 1], ['spinal-tap', 0], ['cross-spine', 0]]) {
+for (const [id, k] of [['layers', 0], ['alignment-anchor', 1], ['station-pattern', 0], ['row-pattern', 1], ['spinal-tap', 0]]) {
   const before = pose();
   panel.addActionableElement(id, k); assert.notStrictEqual(pose(), before, `${id} lays the station out`);
   still(`${id} removed`, () => panel.removeActionableElement(panel.getActiveActionableElements()[0].id));

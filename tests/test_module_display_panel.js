@@ -431,7 +431,7 @@ import('../src/module-display-panel.js').then(mod => {
   const currentDisplayValues = mod.DEFAULT_DISPLAY_VALUES;
   currentDisplayValues.forEach(row => {
     if (row.id === 'order-of-layout') return;
-    if (mod.isPatternDecorator(row.id) || row.id === mod.ADD_STRUCTURES) {
+    if (mod.isPatternDecorator(row.id) || mod.isStructureDecorator(row.id)) {
       row.checkboxes.forEach((cb, idx) => {
         if (cb.checked) {
           throw new Error(`Row "${row.name}" checkbox ${idx} ("${cb.name}") should be unchecked in Blueprint mode`);

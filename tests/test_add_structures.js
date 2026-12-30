@@ -1,7 +1,7 @@
 /** Add Structures joins the modules with new crosses where they stand: none is moved or turned. */
 import assert from 'node:assert';
 import * as THREE from 'three';
-import { placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
+import { placeCrossSpine, placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
 
 const K = ['x', 'y', 'z'], v3 = (x, y, z) => ({ x, y, z });
 const cube = (p, h = 300, more = {}) => ({
@@ -78,6 +78,48 @@ function check(mods, r, what, left) {
   check(many, placeJoiningCrosses(many, ROOM), 'forty', 1);
   const mix = placeJoiningCrosses(mixed, ROOM); check(mixed, mix, 'forty on four grids'); assert.ok(mix.left < mix.parts);
 }
+{
+  // The spine: at the middle, unbroken, all else hanging on it; and no module moved
+  const spined = (mods, what, left) => {
+    const r = placeCrossSpine(mods, ROOM), S = [...r.places.slice(0, r.spine), ...r.used.map(i => mods[i].key)].sort((a, b) => a.y - b.y);
+    check(mods, r, what, left);
+    assert.ok(S.length && S.every((p, i) => p.x === S[0].x && p.z === S[0].z && p.y === S[0].y + 400 * i), `${what}: one unbroken column`);
+    return { r, S };
+  };
+  const ring = [];
+  for (let i = 0; i < 12; i++) { const a = i % 4; ring.push(cube(v3([1600, 0, -1600, 0][a], i * 400 - 2200, [0, 1600, 0, -1600][a]), 200)); }
+  const { r, S } = spined(ring, 'round the middle', 1);
+  assert.deepStrictEqual([S[0].x, S[0].z, S.length, r.attached], [0, 0, 12, 12], 'at the bounding centre, as high as the modules, each with an arm');
+  // A module in the middle: beside it, whole
+  const filled = [...ring, cube(v3(0, 200, 0), 200)], b = spined(filled, 'the middle taken', 1);
+  assert.strictEqual(Math.hypot(b.S[0].x, b.S[0].z), 400, 'the nearest clear column'); assert.ok(b.S.length >= 11);
+  // The station's own crosses in line with the middle are part of the spine, and others draw it to them
+  const own = (p) => cube(p, 200, { structure: true });
+  const partly = [...ring, own(v3(0, -600, 0)), own(v3(0, -200, 0)), own(v3(0, 1000, 0))], c = spined(partly, 'crosses of its own', 1);
+  assert.deepStrictEqual([c.r.used.slice().sort(), c.r.spine, c.S.length, c.S[0].x, c.S[0].z], [[12, 13, 14], 9, 12, 0, 0], 'built through them');
+  const aside = [...ring, ...[-1000, -600, -200, 200].map(y => own(v3(400, y, 0)))], d = spined(aside, 'crosses beside the middle', 1);
+  assert.deepStrictEqual([d.r.used.length, d.S[0].x, d.S[0].z], [4, 400, 0]);
+  const notStructure = [...ring, cube(v3(0, -600, 0), 200)];
+  assert.strictEqual(placeCrossSpine(notStructure, ROOM).used.length, 0, 'only structure modules');
+  // One spine: what does not line up with it gets no other
+  const offLine = [...ring, ...[0, 1, 2].map(i => cube(v3(3130, i * 1200 - 1200, 50), 200))], f = placeCrossSpine(offLine, ROOM);
+  check(offLine, f, 'some out of line', 4); assert.strictEqual(f.attached, 12);
+  // All in one piece already: the spine is built all the same, to modules
+  const row = Array.from({ length: 5 }, (_, i) => cube(v3(i * 400 - 800, 0, 0), 200)), one = placeCrossSpine(row, ROOM);
+  assert.ok(one.spine >= 1 && one.attached >= 2 && one.parts === 1);
+  // Modules a few metres off each other still share the spine
+  const drift = ring.map((m, i) => cube(v3((m.box.min.x + m.box.max.x) / 2 + i % 3 * 3, (m.box.min.y + m.box.max.y) / 2 + i % 2 * 4, (m.box.min.z + m.box.max.z) / 2), 200));
+  assert.strictEqual(placeCrossSpine(drift, ROOM).attached, 12);
+  // Two groups that no spine can be shared by: it is built in the bigger one
+  const groups2 = [...row, cube(v3(130, 2070, 50), 200)], main = placeCrossSpine(groups2, ROOM);
+  assert.ok(main.spine >= 1 && main.attached >= 2); assert.deepStrictEqual([main.parts, main.left], [2, 2]);
+  assert.ok(main.places.every(p => p.z % 400 === 0), 'and only there');
+  // Terran's cross is 800 m wide
+  const wide = placeCrossSpine(ring, ROOM, { x: 800, y: 400, z: 800 });
+  assert.ok(wide.places.every((p, i) => wide.places.every((q, j) => i === j || Math.abs(p.x - q.x) >= 799 || Math.abs(p.z - q.z) >= 799 || Math.abs(p.y - q.y) >= 399)));
+  assert.strictEqual(placeCrossSpine([cube(v3(0, 0, 0))], ROOM).places.length, 0, 'one module: nothing to attach');
+}
+console.log('  ✓ a spine through the middle, with an arm to every module');
 console.log('  ✓ crosses join the parts by short chains, clear of modules, lanes and the plot\'s edge');
 
 // --- In the viewer: no decorator or order of them lets it move a module ---
@@ -120,7 +162,7 @@ const pose = () => JSON.stringify(own.map(m => [...m.position.toArray(), ...m.qu
 const done = async () => { for (let i = 0; i < 200 && (i < 3 || v.addingCrosses); i++) await new Promise(r => setTimeout(r, 5)); };
 const sound = (what) => {
   const added = v.addedCrosses();
-  if (/alone|cross-spine/.test(what)) assert.ok(added.length > 0, `${what}: crosses added`);
+  if (/alone/.test(what)) assert.ok(added.length > 0, `${what}: crosses added`);
   attached(own.map(asBox), added.map(asBox), what);
   assert.strictEqual(v.modulesGroup.children.length, own.length + added.length);
   assert.strictEqual(v.currentPlan.modules.length, own.length + added.length, `${what}: in the plan too`);
@@ -144,13 +186,26 @@ panel.setBlueprintModeActive(true, v); await done();
 assert.strictEqual(v.addedCrosses().length, 0, 'Blueprint: none'); assert.strictEqual(v.currentPlan.modules.length, own.length);
 panel.setBlueprintModeActive(false, v); await done(); assert.strictEqual(v.addedCrosses().length, count);
 panel.clearActionableElements(); v.processDecorators(); await done(); assert.strictEqual(v.addedCrosses().length, 0, 'taken out: gone');
-for (const list of [[['alignment-anchor', 1]], [['alignment-anchor', 2]], [['layers', 1]], [['row-pattern', 1]], [['spinal-tap', 0]], [['cross-spine', 0]], [['cross-spine', 0], ['alignment-anchor', 1]]]) {
+// Cross Spine alone; and the cross is the faction's
+panel.setBlueprintModeActive(true, v); panel.addActionableElement('cross-spine', 0);
+assert.ok(!panel.isBlueprintModeActive()); await done();
+assert.strictEqual(pose(), blueprint); sound('Cross Spine alone'); assert.ok(v.structuresFound.spine > 0);
+const kinds = () => [...new Set(v.addedCrosses().map(m => m.userData.macro))].join();
+assert.strictEqual(kinds(), 'struct_arg_cross_01_macro');
+const macros = own.map(m => m.userData.macro);
+for (const [race, cross] of [['par', 'par'], ['tel', 'tel'], ['ter', 'ter'], ['spl', 'arg'], ['bor', 'arg']]) {
+  own.forEach((m, i) => { m.userData.macro = macros[i].replace('_arg_', `_${race}_`).replace('_gen_', `_${race}_`); });
+  assert.strictEqual(v.crossToAdd().macro, `struct_${cross}_cross_01_macro`);
+  if (race === 'par') { v.processDecorators(); await done(); assert.strictEqual(kinds(), 'struct_par_cross_01_macro', 'not Argon ones kept from before'); }
+}
+own.forEach((m, i) => { m.userData.macro = macros[i]; });
+for (const list of [[['alignment-anchor', 1]], [['alignment-anchor', 2]], [['layers', 1]], [['row-pattern', 1]], [['spinal-tap', 0]]]) for (const structure of ['missing-crosses', 'cross-spine']) {
   panel.clearActionableElements(); panel.setBlueprintModeActive(true, v); panel.setBlueprintModeActive(false, v);
   for (const [id, k] of list) panel.addActionableElement(id, k);
   v.processDecorators(); await done();
-  const without = pose(), what = list.map(l => l.join(' ')).join(', ');
-  panel.addActionableElement('missing-crosses', 0); v.processDecorators(); await done();
-  assert.strictEqual(pose(), without, `${what}: as without Add Structures`); sound(what);
+  const without = pose(), what = `${structure} with ${list.map(l => l.join(' ')).join(', ')}`;
+  panel.addActionableElement(structure, 0); v.processDecorators(); await done();
+  assert.strictEqual(pose(), without, `${what}: as without`); sound(what);
 }
 panel.clearActionableElements();
 console.log = log;
