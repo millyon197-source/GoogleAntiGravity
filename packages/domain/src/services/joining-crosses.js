@@ -27,6 +27,8 @@ const FAR = 0x7fffffff;
 /** What a cross above or below another counts for in Cross Spine's arms, in crosses to the side: they go up or down only
  * where that is clearly shorter, as from an arm right above. */
 const RISE = 2;
+/** The most that a cross of a stepped arm is off the one before, along an axis (m), where its steps are together. */
+const BEND = 100;
 const AXES = ['x', 'y', 'z'];
 const mod = (v, cell) => ((v % cell) + cell) % cell;
 /** How far apart two places on a grid are, along one axis. */
@@ -416,8 +418,10 @@ function sidesOf(m, size) {
 
 /**
  * An arm to a place (door) off the grid: the shortest way on a grid from the crosses there (tree, starts:
- * places of it) to the place of it nearest the door, on the far side of it, each cross moved a further
- * equal part of the way from there to the door. So the crosses overlap a little rather than leave gaps.
+ * places of it) to the place of it nearest the door, on the far side of it, and from there to the door in
+ * steps from each cross to the next, so that they overlap a little rather than leave gaps. The steps are
+ * all in a few crosses (BEND at most each), as near the door as they are clear, and the rest of the arm is
+ * straight; or, where that is nowhere clear, equal ones all along it.
  * @param {object} from cells: cellsOn's of the grid; tree, starts; crosses: all there are so far
  * @returns {{ places: Array<{ x, y, z }>, from: number, shift: number, length: number } | null} from the arm's first;
  *   from: the place of the cross it starts at, or -1
@@ -436,9 +440,9 @@ function fitArm(door, { cells, tree, starts }, { modules, size, crosses }) {
   if (AXES.some((k, a) => g[a] < 1 || g[a] > n[k] - 2)) return null;
   const goal = id(...g), at = middleOf(goal), d = Object.fromEntries(AXES.map(k => [k, door[k] - at[k]]));
   const isTree = new Set(tree), others = crosses.filter(p => !tree.some(c => AXES.every(k => Math.abs(middleOf(c)[k] - p[k]) < 1)));
-  // Clear wherever a cross could be along its way; or else clear as they are on the grid, on the door's or
-  // halfway, if the arm then turns out to be
-  for (const [from0, to] of [[0, 1], [0, 0], [1, 1], [0.5, 0.5]]) {
+  // Clear as they are on the grid, where most of them stay, if the arm then turns out to be; or else wherever
+  // a cross could be along its way, or on the door's grid or halfway
+  for (const [from0, to] of [[0, 0], [0, 1], [1, 1], [0.5, 0.5]]) {
     const swept = (b) => ({ min: Object.fromEntries(AXES.map(k => [k, b.min[k] - Math.max(d[k] * from0, d[k] * to)])), max: Object.fromEntries(AXES.map(k => [k, b.max[k] - Math.min(d[k] * from0, d[k] * to)])) });
     taken.fill(0);
     for (const m of modules) { fill(swept(m.box), SLACK, 1); for (const l of m.lanes || []) fill(swept(l), 0, 1); }
@@ -459,16 +463,21 @@ function fitArm(door, { cells, tree, starts }, { modules, size, crosses }) {
       if (q === undefined) { c = -1; break; }
       step = q - c; c = q;
     }
-    const count = way.length, places = way.map((w, i) => { const p = middleOf(w); return Object.fromEntries(AXES.map(k => [k, p[k] + d[k] * (i + 1) / count])); });
-    const shift = Math.max(...AXES.map(k => Math.abs(d[k]))) / count;
-    // (all but the last, which was seen to: clear of the modules; and no deeper in another cross than a step)
-    const deep = (a, b, by) => AXES.every(k => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > by);
-    const sound = places.every((p, i) => {
-      const b = crossBox(p, size);
-      return (i === places.length - 1 || !modules.some(m => deep(b, m.box, SLACK) || (m.lanes || []).some(l => deep(b, l, 0)))) &&
-        !crosses.some(q => deep(b, crossBox(q, size), shift + 1)) && !places.some((q, j) => j < i && deep(b, crossBox(q, size), shift + 1));
-    });
-    if (sound) return { places, from: isTree.has(c) ? c : -1, shift, length: need[goal] };
+    const count = way.length, whole = Math.max(...AXES.map(k => Math.abs(d[k])));
+    // (bends: over how many crosses the steps are, and how many come after those)
+    const few = Math.max(1, Math.ceil(whole / BEND - 1e-6)), bends = few < count ? Array.from({ length: count - few + 1 }, (_, after) => [few, after]) : [];
+    for (const [over, after] of [...bends, [count, 0]]) {
+      const places = way.map((w, i) => { const p = middleOf(w), part = Math.max(0, Math.min(1, (i + 1 - (count - after - over)) / over)); return Object.fromEntries(AXES.map(k => [k, p[k] + d[k] * part])); });
+      const shift = whole / over;
+      // (all but the last, which was seen to: clear of the modules; and no deeper in another cross than a step)
+      const deep = (a, b, by) => AXES.every(k => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > by);
+      const sound = places.every((p, i) => {
+        const b = crossBox(p, size);
+        return (i === places.length - 1 || !modules.some(m => deep(b, m.box, SLACK) || (m.lanes || []).some(l => deep(b, l, 0)))) &&
+          !crosses.some(q => deep(b, crossBox(q, size), shift + 1)) && !places.some((q, j) => j < i && deep(b, crossBox(q, size), shift + 1));
+      });
+      if (sound) return { places, from: isTree.has(c) ? c : -1, shift, length: need[goal] };
+    }
   }
   return null;
 }

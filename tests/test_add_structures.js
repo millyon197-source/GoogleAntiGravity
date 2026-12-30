@@ -200,6 +200,16 @@ function check(given, r, what, left) {
 console.log('  ✓ a spine through the middle, with an arm to every module');
 console.log('  ✓ crosses join the parts by short chains, clear of modules, lanes and the plot\'s edge');
 
+// A long arm to one that is to stay, off the line: straight but for a few crosses at its end
+{
+  const mods = [cube(v3(0, -1000, 0)), cube(v3(0, 1000, 0)), cube(v3(1100, 0, 0)), cube(v3(-6900, 130, 170), 300, { fixed: true })], r = placeCrossSpine(mods, ROOM);
+  check(mods, r, 'a long stepped arm', 1); assert.strictEqual(r.fitted, 1); assert.ok(r.shift > 0 && r.shift <= 100);
+  const arm = r.places.filter(p => p.x < -600), stepped = arm.filter(p => Math.abs(p.z) > 1);
+  assert.ok(arm.length >= 12 && stepped.length > 0 && stepped.length <= 4, `${stepped.length} of ${arm.length} crosses off the line`);
+  assert.ok(stepped.every(p => arm.every(q => stepped.includes(q) || q.x > p.x)), 'those at the module');
+  const built = straightPieces(r.places, standing(mods, r, 'a long stepped arm')).filter(p => p.x < -600);
+  assert.ok(built.filter(p => p.along).reduce((n, p) => n + p.length, 0) >= 400 * (arm.length - 6), 'the rest is straight pieces');
+}
 // --- Two crosses in line that hold nothing but the next: one 800 m piece, and for the odd one a 400 m one ---
 {
   const line = (n, k, from = 0) => Array.from({ length: n }, (_, i) => ({ ...v3(0, 0, 0), [k]: from + i * 400 }));
