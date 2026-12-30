@@ -1,7 +1,7 @@
 /** Add Structures joins the modules with new crosses where they stand: none is moved or turned. Cross Spine moves only those off its line. */
 import assert from 'node:assert';
 import * as THREE from 'three';
-import { placeCrossSpine, placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
+import { longPieces, placeCrossSpine, placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
 
 const K = ['x', 'y', 'z'], v3 = (x, y, z) => ({ x, y, z });
 const cube = (p, h = 300, more = {}) => ({
@@ -200,6 +200,27 @@ function check(given, r, what, left) {
 console.log('  ✓ a spine through the middle, with an arm to every module');
 console.log('  ✓ crosses join the parts by short chains, clear of modules, lanes and the plot\'s edge');
 
+// --- Two crosses in line that hold nothing but the next: one 800 m piece ---
+{
+  const line = (n, k, from = 0) => Array.from({ length: n }, (_, i) => ({ ...v3(0, 0, 0), [k]: from + i * 400 }));
+  // (ends: a module at each end of the run)
+  const ends = (n, k, more) => [-1, 1].map(s => cube({ ...v3(0, 0, 0), [k]: s < 0 ? -500 : (n - 1) * 400 + 500 }, 300, more));
+  const say = (l) => l.map(p => `${p.along || '+'} ${p.x},${p.y},${p.z}`).sort().join(' | ');
+  for (const k of K) {
+    const at = (n) => K.map(q => (q === k ? n : 0)).join();
+    assert.strictEqual(say(longPieces(line(4, k), ends(4, k))), [`+ ${at(0)}`, `+ ${at(1200)}`, `${k} ${at(600)}`].sort().join(' | '), `${k}: those at the modules stay crosses`);
+    assert.strictEqual(say(longPieces(line(4, k), ends(4, k, { structure: true }))), [`${k} ${at(200)}`, `${k} ${at(1000)}`].sort().join(' | '), `${k}: but not at the station's own structures`);
+    assert.strictEqual(longPieces(line(5, k), ends(5, k)).filter(p => p.along).length, 1, `${k}: the odd one stays`);
+  }
+  const arm = [...line(6, 'x'), v3(800, 400, 0)], T = longPieces(arm, [...ends(6, 'x'), cube(v3(800, 900, 0))]);
+  assert.ok(T.some(p => !p.along && p.x === 800 && p.y === 0) && T.filter(p => p.along).length === 1, 'a junction stays a cross');
+  assert.ok(longPieces([v3(0, 0, 0), v3(400, 0, 0), v3(800, 60, 0), v3(1200, 120, 0)], []).every(p => !p.along), 'nor is a stepped arm changed');
+  assert.ok(longPieces(line(4, 'x'), [...ends(4, 'x'), cube(v3(400, 0, 500))]).every(p => !p.along), 'nor one with a module at its side');
+  const flush = { ...cube(v3(600, 0, 500)), snaps: [] };
+  assert.ok(longPieces(line(4, 'x'), [...ends(4, 'x'), flush]).every(p => !p.along), 'also flush against its hull');
+  const T8 = { x: 800, y: 400, z: 800 }, ter = Array.from({ length: 4 }, (_, i) => v3(i * 800, 0, 0));
+  assert.deepStrictEqual(longPieces(ter, [cube(v3(-700, 0, 0)), cube(v3(3100, 0, 0))], T8).filter(p => p.along).map(p => p.x), [800, 1600], 'Terran crosses are 800 m to the sides: one for one');
+}
 // --- In the viewer: no decorator or order of them lets it move a module ---
 const store = {};
 globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; }, clear: () => {} };
@@ -220,13 +241,16 @@ v.updatePlotBoxViolations = v.renderScene = v.highlightModulesByFilter = v.fitCa
 v.dressModuleGroup = (m, mod) => { m.userData.index = mod.index; m.userData.macro = mod.macro; };
 v.precompileShaders = async () => {};
 v.getSnapWorldNormal = (m, d) => new THREE.Vector3(...d.userData.facing).applyQuaternion(m.quaternion);
+// (the 800 m pieces: a connection point at either end, along their own z or y)
+const longOf = (macro) => (/_base_02/.test(macro) ? 'z' : /_vertical_02/.test(macro) ? 'y' : null);
 v.buildModuleSnapPoints = (m) => {
   const g = new THREE.Group(); g.name = 'module_snaps_group';
   const h = 200;
-  for (const s of cube(v3(0, 0, 0), h).snaps) { const d = new THREE.Object3D(); d.position.set(s.position.x, s.position.y, s.position.z); d.userData = { isSnapPoint: true, facing: K.map(k => s.normal[k]) }; g.add(d); }
+  const long = longOf(m.userData.macro);
+  for (const s of cube(v3(0, 0, 0), h).snaps) { if (long && !s.normal[long]) continue; const d = new THREE.Object3D(); d.position.set(s.position.x, s.position.y, s.position.z).multiplyScalar(long ? 2 : 1); d.userData = { isSnapPoint: true, facing: K.map(k => s.normal[k]) }; g.add(d); }
   m.add(g);
 };
-v.loadModuleMesh = async (mod) => { await new Promise(r => setTimeout(r, 5)); return make(mod.macro, mod.index, 200); };
+v.loadModuleMesh = async (mod) => { await new Promise(r => setTimeout(r, 5)); const m = make(mod.macro, mod.index, 200), long = longOf(mod.macro); if (long) m.geometry.scale(...K.map(k => (k === long ? 2 : 0.7))); return m; };
 const asBox = (m) => ({ snaps: m.getObjectByName('module_snaps_group').children.map(d => ({ position: d.getWorldPosition(new THREE.Vector3()), normal: v.getSnapWorldNormal(m, d) })) });
 ['prod_gen_hullparts_macro', 'hab_arg_l_01_macro', 'storage_arg_l_liquid_01_macro', 'prod_gen_water_macro', 'struct_arg_cross_01_macro'].forEach((macro, index) => {
   const m = make(macro, index, 200);
@@ -269,7 +293,16 @@ panel.clearActionableElements(); v.processDecorators(); await done(); assert.str
 // Cross Spine alone; and the cross is the faction's
 panel.setBlueprintModeActive(true, v); panel.addActionableElement('cross-spine', 0);
 assert.ok(!panel.isBlueprintModeActive()); await done();
-sound('Cross Spine alone'); assert.strictEqual(pose(), blueprint, 'all in line: none is moved');
+sound('Cross Spine alone');
+{
+  const by = {}; for (const m of v.addedCrosses()) (by[m.userData.macro] ||= []).push(m);
+  assert.deepStrictEqual(Object.keys(by).sort(), ['struct_arg_base_02_macro', 'struct_arg_cross_01_macro', 'struct_arg_vertical_02_macro'], 'long pieces level and upright');
+  for (const m of by.struct_arg_base_02_macro) { const s = v.getModuleWorldBoundingBox(m).getSize(new THREE.Vector3()), yaw = v.currentPlan.modules.find(p => p.index === m.userData.index).rotation.yaw; assert.ok(Math.abs(s[yaw === 90 ? 'x' : 'z'] - 800) < 1 && s.y < 400, 'the way it lies, in the plan too'); }
+  assert.ok(new Set(by.struct_arg_base_02_macro.map(m => Math.round(m.quaternion.y * 10))).size > 1, 'both ways');
+  assert.ok(by.struct_arg_vertical_02_macro.every(m => Math.abs(v.getModuleWorldBoundingBox(m).getSize(new THREE.Vector3()).y - 800) < 1));
+  assert.strictEqual(by.struct_arg_cross_01_macro.length + 2 * (v.addedCrosses().length - by.struct_arg_cross_01_macro.length), v.structuresFound.places.length);
+}
+assert.strictEqual(pose(), blueprint, 'all in line: none is moved');
 // One off its line is moved to its arm, and goes back
 const odd = (by) => { const m = own[0]; for (const [k, d] of [['x', 130], ['y', 70], ['z', 50]]) m.position[k] = m.userData.originalPosition[k] += d * by; const q = v.currentPlan.modules.find(p => p.index === m.userData.index); q.position = { x: m.position.x, y: m.position.y, z: -m.position.z }; };
 panel.clearActionableElements(); v.processDecorators(); await done(); odd(1); const off = pose();
@@ -299,7 +332,7 @@ panel.addActionableElement('cross-spine', 0); v.processDecorators(); await done(
   panel.addActionableElement('cross-spine', 0); await run(); assert.strictEqual(pose(), lined);
 }
 panel.setBlueprintModeActive(true, v); assert.strictEqual(pose(), off, 'Blueprint: as it has them'); odd(-1); panel.setBlueprintModeActive(false, v); v.processDecorators(); await done(); assert.ok(v.structuresFound.spine > 0);
-const kinds = () => [...new Set(v.addedCrosses().map(m => m.userData.macro))].join();
+const kinds = () => { const all = v.addedCrosses().map(m => m.userData.macro), race = new Set(all.map(k => k.split('_')[1])); assert.strictEqual(race.size, 1, 'the long ones of the same faction'); return [...new Set(all.filter(k => /_cross_/.test(k)))].join(); };
 assert.strictEqual(kinds(), 'struct_arg_cross_01_macro');
 const macros = own.map(m => m.userData.macro);
 // (the station's one cross has the spine in its column, and its type; with two it is in the middle again)

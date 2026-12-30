@@ -98,7 +98,7 @@ import {
 } from './module-display-panel.js';
 import { PlotBounds } from '../packages/domain/src/value-objects/plot-bounds.js';
 import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
-import { crossAt, placeCrossSpine, sideSpots, placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
+import { crossAt, longPieces, placeCrossSpine, sideSpots, placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
 import { placeLayersBlock, splitByLayers } from '../packages/domain/src/services/layers-block.js';
 
 /**
@@ -1698,11 +1698,14 @@ export class StationViewer {
     }
     console.log(`[StationViewer] Adding ${found.places.length} ${macro}: ${found.parts} separate parts now ${found.left}`);
     this.structuresFound = found;
-    return this.addCrosses(found.places, macro).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
+    // (two crosses that nothing but the next ones are attached to: one 800 m piece of the same faction)
+    const pieces = longPieces(found.places, found.moves?.length ? read() : modules, size).map(({ along, ...p }) => (
+      along ? { ...p, macro: macro.replace('_cross_01', along === 'y' ? '_vertical_02' : '_base_02'), yaw: along === 'x' ? 90 : 0 } : p));
+    return this.addCrosses(pieces, macro).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
   }
 
   /**
-   * Puts a cross of this kind in each of these places (scene coordinates), in the station and its plan. While the
+   * Puts a cross of this kind, or the place's own (macro, turned by yaw), in each of these places (scene coordinates), in the station and its plan. While the
    * first ones load the decorators may be processed again: the places asked for last count. Dropped when
    * another plan is loaded meanwhile or the crosses are no longer wanted.
    */
@@ -1712,22 +1715,27 @@ export class StationViewer {
     this.addingCrosses = true;
     const plan = this.currentPlan, loadId = this.planLoadId;
     const stale = () => this.currentPlan !== plan || this.planLoadId !== loadId;
-    const ready = [];
-    let first = null;
+    const ready = [], firsts = new Map(), kindOf = (p) => p.macro || macro;
+    // (the kind there are not enough of yet)
+    const lacking = () => {
+      const have = {};
+      for (const m of ready) have[m.userData.macro] = (have[m.userData.macro] || 0) + 1;
+      return this.crossPlaces.map(kindOf).find(kind => !(have[kind]-- > 0));
+    };
     try {
       let next = Math.max(0, ...plan.modules.map(m => m.index || 0), ...(this.spareCrosses || []).map(m => m.userData.index)) + 1;
-      while (ready.length < this.crossPlaces.length) {
-        const at = (this.spareCrosses || []).findIndex(m => m.userData.macro === macro);
+      for (let macro = lacking(); macro; macro = lacking()) {
+        const at = (this.spareCrosses || []).findIndex(m => m.userData.macro === macro), first = firsts.get(macro);
         if (at >= 0) { ready.push(...this.spareCrosses.splice(at, 1)); continue; }
         const mod = { index: next++, macro, connection: '', predecessor: null, position: { x: 0, y: 0, z: 0 }, rotation: { yaw: 0, pitch: 0, roll: 0 } };
-        // (they are all alike: the others are copies of the first, before it had its snap points)
+        // (those of a kind are all alike: the others are copies of the first, before it had its snap points)
         const group = first ? copyModuleSharing(first) : await this.loadModuleMesh(mod) || createProceduralModule(macro, THREE);
         this.poseModuleGroup(group, mod);
         group.userData.addedCross = true;
         this.dressModuleGroup(group, mod);
         // (no lights: another number of them would have every shader compiled again)
         group.traverse(child => { if (child.isLight) { child.visible = false; child.userData.offToLimitLights = true; } });
-        if (!first) { await this.precompileShaders(group); first = copyModuleSharing(group); }
+        if (!first) { await this.precompileShaders(group); firsts.set(macro, copyModuleSharing(group)); }
         if (stale()) { this.discardUnplacedModuleGroup(group); break; }
         this.buildModuleSnapPoints(group, macro);
         ready.push(group);
@@ -1736,16 +1744,16 @@ export class StationViewer {
       this.addingCrosses = false;
     }
     if (stale()) { for (const m of ready) this.discardUnplacedModuleGroup(m); return; }
-    const used = this.wantsAddedCrosses() ? ready.splice(0, this.crossPlaces.length) : [];
+    const used = this.wantsAddedCrosses() ? this.crossPlaces.map(p => ready.splice(ready.findIndex(m => m.userData.macro === kindOf(p)), 1)[0]) : [];
     this.spareCrosses = [...ready, ...(this.spareCrosses || [])];
     if (!used.length) return;
     used.forEach((m, i) => {
-      const p = this.crossPlaces[i];
+      const p = this.crossPlaces[i], yaw = p.yaw || 0;
       this.modulesGroup.add(m);
-      m.rotation.copy(computeModuleGroupRotation(0, 0, 0));
+      m.rotation.copy(computeModuleGroupRotation(yaw, 0, 0));
       m.position.set(p.x, p.y, p.z);
       m.updateMatrixWorld(true);
-      plan.modules.push({ index: m.userData.index, macro: m.userData.macro, connection: '', predecessor: null, added: true, position: { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(-p.z) || 0 }, rotation: { yaw: 0, pitch: 0, roll: 0 } });
+      plan.modules.push({ index: m.userData.index, macro: m.userData.macro, connection: '', predecessor: null, added: true, position: { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(-p.z) || 0 }, rotation: { yaw, pitch: 0, roll: 0 } });
     });
     if (this.isColorized) this.setColorized(true);
     if (this.wireframeMode) this.toggleWireframe(true);

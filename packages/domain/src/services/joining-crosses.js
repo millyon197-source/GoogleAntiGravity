@@ -33,6 +33,72 @@ const mod = (v, cell) => ((v % cell) + cell) % cell;
 const off = (a, b, cell) => { const d = mod(a - b, cell); return Math.min(d, cell - d); };
 const crossBox = (p, size) => ({ min: { x: p.x - size.x / 2, y: p.y - size.y / 2, z: p.z - size.z / 2 }, max: { x: p.x + size.x / 2, y: p.y + size.y / 2, z: p.z + size.z / 2 } });
 
+/**
+ * The structure pieces to build for crosses: where two of them in line only pass on to each other and to
+ * what is at the far end of each, one 800 m piece in their place, which has a connection point at either end
+ * (_base_02 level, _vertical_02 upright). A cross stays one where a module is attached to it, where it has a
+ * connection to any other side, where the next one is not exactly in line (a stepped arm), and where it is the odd one of a run.
+ * @param {Array<{ x, y, z }>} places the middles of the crosses
+ * @param {Array<object>} modules placeJoiningCrosses', as they stand with the crosses; structure: one of the station's
+ *   own structure modules, which a run may end at
+ * @param {{ x, y, z }} [size] the cross's
+ * @returns {Array<{ x, y, z, along?: 'x' | 'y' | 'z' }>} the middle of each piece; along: of an 800 m one, the way it lies
+ */
+export function longPieces(places, modules, size = CROSS) {
+  const LONG = 800, cell = (p, d = [0, 0, 0]) => AXES.map((k, i) => Math.floor(p[k] / size[k]) + d[i]).join();
+  const at = new Map(), around = [-1, 0, 1].flatMap(x => [-1, 0, 1].flatMap(y => [-1, 0, 1].map(z => [x, y, z])));
+  places.forEach((p, i) => { const k = cell(p); if (!at.has(k)) at.set(k, []); at.get(k).push(i); });
+  const near = (p) => around.flatMap(d => at.get(cell(p, d)) || []);
+  // What is at each side of each: the next cross (its number), or a structure module (-1); shut: anything else is attached
+  const sides = places.map(() => ({})), shut = places.map(() => false);
+  places.forEach((p, i) => {
+    for (const j of near(p)) {
+      if (j === i) continue;
+      const d = AXES.map(k => places[j][k] - p[k]), k = AXES.findIndex((a, n) => Math.abs(Math.abs(d[n]) - size[a]) < 1 && d.every((v, m) => m === n || Math.abs(v) < 1));
+      if (k >= 0) sides[i][AXES[k] + Math.sign(d[k])] = j;
+      else if (AXES.every((a, n) => Math.abs(d[n]) < size[a] + 1) && AXES.filter((a, n) => Math.abs(d[n]) < size[a] - 1).length > 1) shut[i] = true;
+    }
+  });
+  for (const m of modules) {
+    let met = false;
+    for (const s of m.snaps || []) {
+      const k = AXES.find(a => Math.abs(s.normal[a]) > 0.99);
+      if (!k) continue;
+      const way = Math.sign(s.normal[k]), c = { x: s.position.x, y: s.position.y, z: s.position.z };
+      c[k] += way * size[k] / 2;
+      for (const i of near(c)) {
+        if (Math.hypot(...AXES.map(a => places[i][a] - c[a])) >= 2 * NEAR) continue;
+        met = true;
+        if (m.structure) sides[i][k + -way] = -1; else shut[i] = true;
+      }
+    }
+    // (none at its connection points: one may lie flush against its hull)
+    if (!met) for (const c of sidesOf(m, size)) for (const i of near(c)) {
+      if (AXES.every(a => Math.abs(places[i][a] - c[a]) < (a === c.side ? 2 * NEAR : size[a] / 2))) shut[i] = true;
+    }
+  }
+  const axisOf = (i) => { const on = Object.keys(sides[i]); return !shut[i] && on.length === 2 && on[0][0] === on[1][0] ? on[0][0] : null; };
+  const axes = places.map((_, i) => axisOf(i)), out = [], done = new Set();
+  places.forEach((p, i) => {
+    const k = axes[i];
+    if (!k || done.has(i)) return;
+    // The run it is in, from the end that is nearest the middle of the spine (the first of the places) on
+    const next = (j, way) => { const o = sides[j][k + way]; return o >= 0 && axes[o] === k ? o : -1; };
+    const run = [i];
+    for (const way of [-1, 1]) for (let j = next(i, way); j >= 0; j = next(j, way)) way < 0 ? run.unshift(j) : run.push(j);
+    const far = (j) => Math.hypot(...AXES.map(a => places[j][a] - places[0][a]));
+    if (far(run[run.length - 1]) < far(run[0])) run.reverse();
+    const each = Math.max(1, Math.round(LONG / size[k]));
+    for (let n = 0; n < run.length; n += each) {
+      const of = run.slice(n, n + each);
+      of.forEach(j => done.add(j));
+      if (of.length === each) out.push({ ...p, [k]: (places[of[0]][k] + places[of[each - 1]][k]) / 2, along: k });
+      else of.forEach(j => out.push({ ...places[j] }));
+    }
+  });
+  return [...places.filter((_, i) => !done.has(i)).map(p => ({ ...p })), ...out];
+}
+
 /** A cross in this place, as the modules are given. */
 export const crossAt = (p, size = CROSS) => ({
   box: crossBox(p, size),
