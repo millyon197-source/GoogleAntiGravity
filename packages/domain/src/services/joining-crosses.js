@@ -284,10 +284,10 @@ function joinOn(grid, given) {
  *   which modules that moves, by how much; to how many of them the arm
  *   is a fitted one, and how many of those are flush against the hull; and the most that a cross of those is off the one before, along an axis (m)
  */
-export function placeCrossSpine(modules, room, size = CROSS, through = -1) {
+export function placeCrossSpine(modules, room, size = CROSS, through = -1, turned = null, column = null) {
   const joined = partsOf(modules), parts = joined.count();
   const middle = Object.fromEntries(AXES.map(k => [k, (Math.min(...modules.map(m => m.box.min[k])) + Math.max(...modules.map(m => m.box.max[k]))) / 2]));
-  const box = modules[through]?.box, own = box && Object.fromEntries(AXES.map(k => [k, (box.min[k] + box.max[k]) / 2]));
+  const box = modules[through]?.box, own = box ? Object.fromEntries(AXES.map(k => [k, (box.min[k] + box.max[k]) / 2])) : column;
   const grids0 = gridsOf(modules, size), grids = grids0.filter(g => !own || offGrid(own, g.at, size) < NEAR);
   const doors = grids0.flatMap(g => g.doors.map(d => d.c.y)), levels = [Math.min(...doors), Math.max(...doors)];
   let best = null;
@@ -298,6 +298,9 @@ export function placeCrossSpine(modules, room, size = CROSS, through = -1) {
   }
   // (once more with those first that were left, if few: they may have been shut in by the others' arms)
   const found = best;
+  // (some modules turn to the spine: then it is all done again with them so, the spine in the same place)
+  const after = found && turned?.(found.spineBox);
+  if (after) return placeCrossSpine(after, room, size, through, null, found.at);
   best = found?.finish();
   for (let first = [], tries = 0; tries < 2 && best?.missed.length && best.missed.length <= 8; tries++) {
     first = [...best.missed.filter(p => !first.includes(p)), ...first];
@@ -305,7 +308,7 @@ export function placeCrossSpine(modules, room, size = CROSS, through = -1) {
     if (!other || other.missed.length >= best.missed.length) break;
     best = other;
   }
-  if (!best) return own ? placeCrossSpine(modules, room, size) : { places: [], parts, left: parts, spine: 0, used: [], attached: 0, fitted: 0, squared: 0, moves: [], hull: 0, shift: 0 };
+  if (!best) return own ? placeCrossSpine(modules, room, size, -1, turned) : { places: [], parts, left: parts, spine: 0, used: [], attached: 0, fitted: 0, squared: 0, moves: [], hull: 0, shift: 0 };
   // (as joined here, where a cross may be a few metres off a connection point, not measured anew)
   for (const i of best.met) joined.parent[joined.find(i)] = joined.find(best.met[0]);
   return { places: best.places, parts, left: joined.count(), spine: best.spine, used: best.used, attached: best.attached, fitted: best.fitted, squared: best.squared, moves: best.moves, hull: best.hull, shift: best.shift };
@@ -471,7 +474,8 @@ function spineOn(grid, given) {
   }
   const touched = () => new Set([...chosen].flatMap(c => [...(partsAt.get(c) || [])]));
   const before = [...chosen];
-  return { attached: touched().size, off: column.off, finish };
+  const foot = crossBox(middleOf(id(column.i, column.from, column.k)), size), head = crossBox(middleOf(id(column.i, column.to, column.k)), size);
+  return { attached: touched().size, off: column.off, at: goes || middleOf(id(column.i, (column.from + column.to) >> 1, column.k)), spineBox: { min: foot.min, max: head.max }, finish };
 
   /** first: the parts to join before all others. */
   function finish(first = []) {

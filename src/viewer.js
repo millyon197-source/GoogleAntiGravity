@@ -1617,19 +1617,18 @@ export class StationViewer {
    * structure modules that already stand in line with it as part of it, and arms from it to the modules
    * (placeCrossSpine). A station with exactly one cross (_cross_01) of its own has it in that one's column.
    * Add Structures: the fewest crosses that join the modules (placeJoiningCrosses), after a Cross Spine those that it could not reach. Both take the modules as they stand. Only
-   * Cross Spine turns any, the habitats to stand alike (alignHabitats), and moves any: those that do not line up with it, to where the last cross of
+   * Cross Spine turns any, the habitats with their shortest side to it (turnHabitatsToSpine), and moves any: those that do not line up with it, to where the last cross of
    * their arm is (lineUpModules; not the docks placed first). No cross is added that is not part of a chain between two separate modules.
    * The crosses stay in the plot and out of every docking lane.
    */
   addStructures() {
     const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
     const wants = (id) => getDecoratorSteps().some(s => s.decoratorId === id);
-    if (wants(CROSS_SPINE)) this.alignHabitats();
     const crosses = this.modulesGroup.children.filter(m => !m.userData?.addedCross && /^struct_[a-z]+_cross_01(_macro)?$/i.test(m.userData?.macro || ''));
     const only = wants(CROSS_SPINE) && crosses.length === 1 ? crosses[0] : null;
     const { macro, size } = this.crossToAdd(only);
     const room = { min: { x: pb.minX, y: pb.minY, z: pb.minZ }, max: { x: pb.maxX, y: pb.maxY, z: pb.maxZ } };
-    const modules = this.modulesGroup.children.filter(m => !m.userData?.addedCross).map(m => {
+    const read = () => this.modulesGroup.children.filter(m => !m.userData?.addedCross).map(m => {
       const dots = (m.getObjectByName('module_snaps_group')?.children || []).filter(d => d.userData?.isSnapPoint);
       return {
         key: m,
@@ -1641,7 +1640,9 @@ export class StationViewer {
         lanes: isPierModule(m) ? (getPierClampTunnelShapes(m, pb, this) || []).flatMap(t => t.pieces) : []
       };
     });
-    const found = wants(CROSS_SPINE) ? placeCrossSpine(modules, room, size, modules.findIndex(m => m.key === only)) : placeJoiningCrosses(modules, room, size);
+    let modules = read();
+    const turned = (spine) => (this.turnHabitatsToSpine(spine) ? (modules = read()) : null);
+    const found = wants(CROSS_SPINE) ? placeCrossSpine(modules, room, size, modules.findIndex(m => m.key === only), turned) : placeJoiningCrosses(modules, room, size);
     if (wants(CROSS_SPINE)) console.log(`[StationViewer] Cross Spine: ${found.spine} new crosses and ${found.used.length} structure modules of the station's in the spine, ${found.attached} modules or parts attached, ${found.squared} of them moved to a square arm (${found.moves.length} modules moved) and ${found.fitted} by stepped arms (${found.hull} flush against the hull; steps up to ${Math.round(found.shift)} m)`);
     if (found.moves?.length) this.lineUpModules(found.moves.map(({ i, by }) => ({ m: modules[i].key, by })));
     if (wants(CROSS_SPINE) && wants(ADD_STRUCTURES)) {
@@ -2516,21 +2517,24 @@ export class StationViewer {
   }
 
   /**
-   * The habitats that count as 400 m from side to side all stood square, and turned as the first of them
-   * (in the plan's order) is, so that they are in line with each other and the crosses. Each turns about
-   * its own middle. They may reach into each other, as those packed 400 m apart both ways do; one that
-   * would reach into any other module, a lane or past the plot is only stood square, or left as it is.
+   * The habitats all stood square, each with its shortest side to the spine: its length then points at it.
+   * Each turns about its own middle, and keeps the joints it has. Those that count as 400 m from side to
+   * side may reach into each other, as when packed 400 m apart both ways; one that would reach into the
+   * spine, any other module, a lane or past the plot turns a cross further from the spine instead, if there
+   * is room, or else is only stood square, or left as it is.
+   * @param {{ min, max }} spine the spine's box, in scene coordinates
+   * @returns {boolean} whether any was turned
    */
-  alignHabitats() {
+  turnHabitatsToSpine(spine) {
     const up = new THREE.Vector3(0, 1, 0), quarter = new THREE.Quaternion().setFromAxisAngle(up, Math.PI / 2);
+    const own = this.modulesGroup.children.filter(m => !m.userData.addedCross);
     const habitats = [];
-    for (const m of this.modulesGroup.children) {
-      if (!/^hab_/i.test(m.userData?.macro || '') || m.userData.addedCross || this.heldDocks?.has(m)) continue;
+    for (const m of own) {
+      if (!/^hab_/i.test(m.userData?.macro || '') || this.heldDocks?.has(m)) continue;
       const local = this.getModuleLocalBounds(m), size = local?.getSize(new THREE.Vector3());
-      if (size && (size.x === 400) !== (size.z === 400)) habitats.push({ m, narrow: new THREE.Vector3(size.x === 400 ? 1 : 0, 0, size.z === 400 ? 1 : 0), middle: local.getCenter(new THREE.Vector3()) });
+      if (size && Math.abs(size.x - size.z) > 10) habitats.push({ m, long: new THREE.Vector3(size.x > size.z ? 1 : 0, 0, size.x > size.z ? 0 : 1), packs: size.x === 400 || size.z === 400, middle: local.getCenter(new THREE.Vector3()) });
     }
-    if (!habitats.length) return;
-    habitats.sort((a, b) => (a.m.userData.index || 0) - (b.m.userData.index || 0));
+    if (!habitats.length) return false;
     // the nearest turn that is square to the axes, if it is within 10 degrees
     const square = (q) => {
       const axis = (v) => { const k = ['x', 'y', 'z'].reduce((p, c) => (Math.abs(v[c]) > Math.abs(v[p]) ? c : p)); return new THREE.Vector3().setComponent('xyz'.indexOf(k), Math.sign(v[k])); };
@@ -2538,42 +2542,54 @@ export class StationViewer {
       const to = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y)));
       return x.dot(y) === 0 && to.angleTo(q) < Math.PI / 18 ? to : q.clone();
     };
-    const facing = (h, q) => h.narrow.clone().applyQuaternion(q);
-    const first = facing(habitats[0], square(habitats[0].m.quaternion));
+    const boxes = new Map(own.map(m => [m, this.getModuleWorldBoundingBox(m)])), before = new Map(boxes);
+    const snapsOf = (m) => (m.getObjectByName('module_snaps_group')?.children || []).filter(d => d.userData?.isSnapPoint);
+    const snaps = own.flatMap(m => snapsOf(m).map(d => ({ m, at: d.getWorldPosition(new THREE.Vector3()) })));
     for (const h of habitats) {
       Object.assign(h, { from: h.m.position.clone(), turn: h.m.quaternion.clone() });
-      const straight = square(h.turn);
+      const straight = square(h.turn), c = before.get(h.m).getCenter(new THREE.Vector3());
+      const x = c.x - (spine.min.x + spine.max.x) / 2, z = c.z - (spine.min.z + spine.max.z) / 2;
+      const to = Math.abs(x) >= Math.abs(z) ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+      // (not one lying on its side, nor one right above or below the spine)
+      const upright = Math.abs(up.clone().applyQuaternion(straight).y) > 0.98, beside = Math.max(Math.abs(x), Math.abs(z)) > 10;
+      h.joints = snapsOf(h.m).map(d => ({ d, at: d.getWorldPosition(new THREE.Vector3()) })).filter(({ at }) => snaps.some(s => s.m !== h.m && s.at.distanceTo(at) < 10));
       // (what to try, the last first)
-      h.turns = [h.turn];
-      if (straight.angleTo(h.turn) > 1e-3) h.turns.push(straight);
-      if (Math.abs(facing(h, straight).dot(first)) < 0.7) h.turns.push(straight.clone().multiply(quarter));
+      h.turns = [{ q: h.turn }];
+      if (straight.angleTo(h.turn) > 1e-3) h.turns.push({ q: straight });
+      if (upright && beside && Math.abs(h.long.clone().applyQuaternion(straight).dot(to)) < 0.7) {
+        const q = straight.clone().multiply(quarter), out = to.clone().multiplyScalar(Math.sign(to.x ? x : z) * (spine.max.x - spine.min.x));
+        h.turns.push({ q, out }, { q });
+      }
     }
-    const boxes = new Map(this.modulesGroup.children.filter(m => !m.userData.addedCross).map(m => [m, this.getModuleWorldBoundingBox(m)])), before = new Map(boxes);
     const stand = (h) => {
-      const q = h.turns.at(-1);
+      const { q, out } = h.turns.at(-1);
       h.m.quaternion.copy(q);
       h.m.position.copy(h.from).add(h.middle.clone().applyQuaternion(h.turn)).sub(h.middle.clone().applyQuaternion(q));
+      if (out) h.m.position.add(out);
       h.m.updateMatrixWorld(true);
       boxes.set(h.m, this.getModuleWorldBoundingBox(h.m));
     };
     const deep = (a, b) => Math.min(...['x', 'y', 'z'].map(k => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k])));
     const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
     const past = (b) => Math.max(pb.minX - b.min.x, b.max.x - pb.maxX, pb.minY - b.min.y, b.max.y - pb.maxY, pb.minZ - b.min.z, b.max.z - pb.maxZ);
-    const lanes = [...boxes.keys()].filter(isPierModule).flatMap(p => (getPierClampTunnelShapes(p, pb, this) || []).flatMap(t => t.pieces));
+    const lanes = own.filter(isPierModule).flatMap(p => (getPierClampTunnelShapes(p, pb, this) || []).flatMap(t => t.pieces));
+    const packs = new Set(habitats.filter(h => h.packs).map(h => h.m));
     let turned = habitats.filter(h => h.turns.length > 1);
     turned.forEach(stand);
-    const alike = new Set(habitats.map(h => h.m)), others = [...boxes].filter(([o]) => !alike.has(o));
     while ((turned = turned.filter(h => h.turns.length > 1)).length) {
       const hits = (h) => {
         const now = boxes.get(h.m), was = before.get(h.m);
         const worse = (o, wasO, slack) => deep(now, o) > Math.max(slack, deep(was, wasO) + 0.5);
-        return past(now) > Math.max(0.5, past(was) + 0.5) || lanes.some(l => worse(l, l, 0.5)) || others.some(([, b]) => worse(b, b, 8));
+        return past(now) > Math.max(0.5, past(was) + 0.5) || worse(spine, spine, 8) || lanes.some(l => worse(l, l, 0.5)) ||
+          h.joints.some(({ d, at }) => d.getWorldPosition(new THREE.Vector3()).distanceTo(at) > 5) ||
+          own.some(o => o !== h.m && !(h.packs && packs.has(o) && !h.turns.at(-1).out) && worse(boxes.get(o), before.get(o), 8));
       };
       const back = turned.filter(hits);
       if (!back.length) break;
       for (const h of back) { h.turns.pop(); stand(h); }
     }
     for (const h of turned) this.noteLinedUp(h.m, h.from, h.turn);
+    return turned.length > 0;
   }
 
   getModuleInitialSize(macroOrModule) {
