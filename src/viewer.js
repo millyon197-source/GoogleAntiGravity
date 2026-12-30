@@ -1517,14 +1517,15 @@ export class StationViewer {
    * The cross to add: the one of the faction most of the station's modules are of, where it connects on
    * all six faces (Argon, Paranid, Teladi, Terran; Split's and Boron's go three ways to the sides), or
    * else Argon's. And its size.
+   * @param {object} [like] a cross of the station's to match instead, where that connects on all six
    */
-  crossToAdd() {
+  crossToAdd(like = null) {
     const count = {};
     for (const m of this.modulesGroup.children) {
       const race = !m.userData?.addedCross && /(?:^|_)(arg|par|tel|ter|spl|bor)_/i.exec(m.userData?.macro || '')?.[1].toLowerCase();
       if (race) count[race] = (count[race] || 0) + 1;
     }
-    const most = Object.keys(count).sort((a, b) => count[b] - count[a] || (b === 'arg') - (a === 'arg'))[0];
+    const most = /^struct_(par|tel|ter|arg)_/i.exec(like?.userData?.macro || '')?.[1].toLowerCase() || Object.keys(count).sort((a, b) => count[b] - count[a] || (b === 'arg') - (a === 'arg'))[0];
     const race = ['par', 'tel', 'ter'].includes(most) ? most : 'arg', side = race === 'ter' ? 800 : 400;
     return { macro: `struct_${race}_cross_01_macro`, size: { x: side, y: 400, z: side } };
   }
@@ -1532,14 +1533,17 @@ export class StationViewer {
   /**
    * Cross Spine: one upright spine of new crosses (crossToAdd) through the station's middle, with the
    * structure modules that already stand in line with it as part of it, and arms from it to the modules
-   * (placeCrossSpine). Add Structures: the fewest crosses that join the modules (placeJoiningCrosses),
+   * (placeCrossSpine). A station with exactly one cross (_cross_01) of its own has it in that one's column. Add Structures: the fewest crosses that join the modules (placeJoiningCrosses),
    * after a Cross Spine those that it could not reach. Both take the modules as they stand: none is
    * moved or turned, and no cross is added that is not part of a chain between two separate modules.
    * The crosses stay in the plot and out of every docking lane.
    */
   addStructures() {
     const pb = getPlotBoundingBox(this.currentPlotConfig || getCurrentPlotConfig());
-    const wants = (id) => getDecoratorSteps().some(s => s.decoratorId === id), { macro, size } = this.crossToAdd();
+    const wants = (id) => getDecoratorSteps().some(s => s.decoratorId === id);
+    const crosses = this.modulesGroup.children.filter(m => !m.userData?.addedCross && /^struct_[a-z]+_cross_01(_macro)?$/i.test(m.userData?.macro || ''));
+    const only = wants(CROSS_SPINE) && crosses.length === 1 ? crosses[0] : null;
+    const { macro, size } = this.crossToAdd(only);
     const room = { min: { x: pb.minX, y: pb.minY, z: pb.minZ }, max: { x: pb.maxX, y: pb.maxY, z: pb.maxZ } };
     const modules = this.modulesGroup.children.filter(m => !m.userData?.addedCross).map(m => {
       const dots = (m.getObjectByName('module_snaps_group')?.children || []).filter(d => d.userData?.isSnapPoint);
@@ -1551,7 +1555,7 @@ export class StationViewer {
         lanes: isPierModule(m) ? (getPierClampTunnelShapes(m, pb, this) || []).flatMap(t => t.pieces) : []
       };
     });
-    const found = wants(CROSS_SPINE) ? placeCrossSpine(modules, room, size) : placeJoiningCrosses(modules, room, size);
+    const found = wants(CROSS_SPINE) ? placeCrossSpine(modules, room, size, modules.findIndex(m => m.key === only)) : placeJoiningCrosses(modules, room, size);
     if (wants(CROSS_SPINE)) console.log(`[StationViewer] Cross Spine: ${found.spine} new crosses and ${found.used.length} structure modules of the station's in the spine, ${found.attached} modules or parts attached`);
     if (wants(CROSS_SPINE) && wants(ADD_STRUCTURES)) {
       const rest = placeJoiningCrosses([...modules, ...found.places.map(p => crossAt(p, size))], room, size);

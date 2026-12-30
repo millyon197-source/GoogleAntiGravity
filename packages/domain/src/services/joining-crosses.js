@@ -235,23 +235,28 @@ function joinOn(grid, given) {
  * A structure module of the station's own that stands in the column, its connection points up and down
  * in line with it, is part of the spine: no cross goes there, and each metre of such in a column makes
  * up for one off the middle.
+ *
+ * With a cross of the station's own to go through, the spine is the column that one stands in, wherever
+ * it is; only when nothing could be attached to that is it as if none were given.
  * @param {Array<object>} modules as placeJoiningCrosses'; structure: whether it is one
  * @param {{ min, max }} room
  * @param {{ x, y, z }} [size] the cross's
+ * @param {number} [through] the index of the module it is to go through
  * @returns {{ places: Array<{ x, y, z }>, parts: number, left: number, spine: number, used: Array<number>, attached: number }}
  *   as placeJoiningCrosses', the spine's own first, from the middle outward; how many those are; which
  *   modules are part of the spine (by index); and how many parts (or modules) are attached
  */
-export function placeCrossSpine(modules, room, size = CROSS) {
+export function placeCrossSpine(modules, room, size = CROSS, through = -1) {
   const joined = partsOf(modules), parts = joined.count();
   const middle = Object.fromEntries(AXES.map(k => [k, (Math.min(...modules.map(m => m.box.min[k])) + Math.max(...modules.map(m => m.box.max[k]))) / 2]));
-  const grids = gridsOf(modules, size);
+  const box = modules[through]?.box, own = box && Object.fromEntries(AXES.map(k => [k, (box.min[k] + box.max[k]) / 2]));
+  const grids = gridsOf(modules, size).filter(g => !own || offGrid(own, g.at, size) < NEAR);
   let best = null;
   for (const find of [joined.find, (i) => i]) for (const { g } of best ? [] : grids.map(g => ({ g, n: new Set(g.doors.map(d => find(d.i))).size })).filter(q => q.n > 1).sort((a, b) => b.n - a.n).slice(0, 6)) {
-    const r = spineOn(g, { modules, places: [], find, room, size, middle });
+    const r = spineOn(g, { modules, places: [], find, room, size, middle, own });
     if (r && (!best || r.attached > best.attached || (r.attached === best.attached && r.off < best.off))) best = r;
   }
-  if (!best) return { places: [], parts, left: parts, spine: 0, used: [], attached: 0 };
+  if (!best) return own ? placeCrossSpine(modules, room, size) : { places: [], parts, left: parts, spine: 0, used: [], attached: 0 };
   // (as joined here, where a cross may be a few metres off a connection point, not measured anew)
   for (const i of best.met) joined.parent[joined.find(i)] = joined.find(best.met[0]);
   return { places: best.places, parts, left: joined.count(), spine: best.spine, used: best.used, attached: best.attached };
@@ -261,8 +266,11 @@ export function placeCrossSpine(modules, room, size = CROSS) {
 function spineOn(grid, given) {
   const space = spaceOn(grid, given);
   if (!space) return null;
-  const { modules, find, size, middle } = given, { n, lo, id, cellOf, middleOf, steps, shut, doorsOf, partsAt, need, spread, nearest } = space;
-  const heights = [...partsAt.keys()].map(c => cellOf(c)[1]), low = Math.min(...heights), high = Math.max(...heights);
+  const { modules, find, size, middle, own: goes } = given, { n, lo, id, cellOf, middleOf, steps, shut, doorsOf, partsAt, need, spread, nearest } = space;
+  // (the place of the one it is to go through)
+  const via = goes && AXES.map(k => Math.round((goes[k] - lo[k]) / size[k]));
+  if (via && AXES.some((k, a) => via[a] < 1 || via[a] > n[k] - 2)) return null;
+  const heights = [...[...partsAt.keys()].map(c => cellOf(c)[1]), ...(via ? [via[1]] : [])], low = Math.min(...heights), high = Math.max(...heights);
   // The structure modules that go straight up on this grid, by the places they fill
   const standing = new Map();
   modules.forEach((m, i) => {
@@ -278,13 +286,14 @@ function spineOn(grid, given) {
   // The column: its longest stretch that is clear or the station's own structure
   let column = null;
   for (let k = 1; k < n.z - 1; k++) for (let i = 1; i < n.x - 1; i++) {
+    if (via && (i !== via[0] || k !== via[2])) continue;
     const at = middleOf(id(i, low, k)), aside = Math.hypot(at.x - middle.x, at.z - middle.z);
     for (let j = low, from = low, own = 0; j <= high + 1; j++) {
       const c = j <= high ? id(i, j, k) : 0;
       if (j <= high && standing.has(c)) { own++; continue; }
       if (j <= high && !shut[c]) continue;
       const off = aside + (high - low + 1 - (j - from) - own) * size.y;
-      if (j > from && (!column || off < column.off)) column = { i, k, from, to: j - 1, off };
+      if (j > from && (!via || (from <= via[1] && j > via[1])) && (!column || off < column.off)) column = { i, k, from, to: j - 1, off };
       from = j + 1; own = 0;
     }
   }

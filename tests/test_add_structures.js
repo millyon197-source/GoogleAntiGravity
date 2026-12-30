@@ -101,6 +101,14 @@ function check(mods, r, what, left) {
   assert.deepStrictEqual([d.r.used.length, d.S[0].x, d.S[0].z], [4, 400, 0]);
   const notStructure = [...ring, cube(v3(0, -600, 0), 200)];
   assert.strictEqual(placeCrossSpine(notStructure, ROOM).used.length, 0, 'only structure modules');
+  // One to go through: its column, wherever it is, and also between modules that shut it in
+  const lone = [...ring, own(v3(-2800, 600, 1200))], g = placeCrossSpine(lone, ROOM, undefined, 12);
+  check(lone, g, 'through the one', 1);
+  assert.ok(g.used.includes(12) && g.places.slice(0, g.spine).every(p => p.x === -2800 && p.z === 1200) && g.spine >= 10, 'the spine is in its column');
+  const pressed = [...ring, own(v3(-2800, 600, 1200)), cube(v3(-2800, 1000, 1200), 200, { snaps: [] }), cube(v3(-2800, 200, 1200), 200, { snaps: [] })];
+  const h = placeCrossSpine(pressed, ROOM, undefined, 12); check(pressed, h, 'shut in above and below', 3); assert.deepStrictEqual([h.used, h.spine], [[12], 0]);
+  // (on a grid with nothing else: as if it were not there)
+  const alone = [...ring, own(v3(-2670, 530, 1290))]; assert.deepStrictEqual(placeCrossSpine(alone, ROOM, undefined, 12), placeCrossSpine(alone, ROOM));
   // One spine: what does not line up with it gets no other
   const offLine = [...ring, ...[0, 1, 2].map(i => cube(v3(3130, i * 1200 - 1200, 50), 200))], f = placeCrossSpine(offLine, ROOM);
   check(offLine, f, 'some out of line', 4); assert.strictEqual(f.attached, 12);
@@ -193,6 +201,12 @@ assert.strictEqual(pose(), blueprint); sound('Cross Spine alone'); assert.ok(v.s
 const kinds = () => [...new Set(v.addedCrosses().map(m => m.userData.macro))].join();
 assert.strictEqual(kinds(), 'struct_arg_cross_01_macro');
 const macros = own.map(m => m.userData.macro);
+// (the station's one cross has the spine in its column, and its type; with two it is in the middle again)
+const lone = own.find(m => /cross/.test(m.userData.macro)), inIts = () => v.structuresFound.places.slice(0, v.structuresFound.spine).every(p => p.x === lone.position.x && p.z === lone.position.z);
+assert.ok(v.structuresFound.used.length === 1 && inIts());
+lone.userData.macro = 'struct_tel_cross_01_macro'; v.processDecorators(); await done(); assert.strictEqual(kinds(), 'struct_tel_cross_01_macro'); assert.ok(inIts());
+own[0].userData.macro = 'struct_arg_cross_01_macro'; v.processDecorators(); await done(); assert.ok(!inIts());
+own.forEach((m, i) => { m.userData.macro = macros[i]; });
 for (const [race, cross] of [['par', 'par'], ['tel', 'tel'], ['ter', 'ter'], ['spl', 'arg'], ['bor', 'arg']]) {
   own.forEach((m, i) => { m.userData.macro = macros[i].replace('_arg_', `_${race}_`).replace('_gen_', `_${race}_`); });
   assert.strictEqual(v.crossToAdd().macro, `struct_${cross}_cross_01_macro`);
