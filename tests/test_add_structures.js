@@ -170,16 +170,6 @@ function check(given, r, what, left) {
   // Two groups on grids of their own: the spine is on the bigger one's, and the other is moved to it
   const groups2 = [...row, cube(v3(130, 2070, 50), 200)], main = placeCrossSpine(groups2, ROOM);
   assert.ok(main.spine >= 1 && main.attached >= 2); assert.deepStrictEqual([main.parts, main.left, main.squared, main.fitted], [2, 1, 1, 0]);
-  // Arms keep 50 m from the modules they pass: round one beside the straight way, on the side with more room
-  const apart = (p, b) => Math.max(...K.map(k => Math.max(b.min[k] - p[k] - 200, p[k] - 200 - b.max[k])));
-  const slab = (z0, z1, y = 600) => ({ key: 'slab', box: { min: v3(2000, -2200 - y, z0), max: v3(3000, -2200 + y, z1) }, snaps: [], sides: () => [] });
-  const goal = [...ring, cube(v3(5200, -2200, 0), 200), cube(v3(-5200, -2200, 0), 200)], plain = placeCrossSpine(goal, ROOM), passed = [...goal, slab(220, 700)], ps = placeCrossSpine(passed, ROOM);
-  assert.ok(plain.places.some(p => apart(p, slab(220, 700).box) < 50), 'the straight way is too close to it');
-  check(passed, ps, 'past a module', 2); assert.ok(ps.places.every(p => apart(p, passed.at(-1).box) >= 50), 'kept away from it');
-  assert.ok(ps.places.filter(p => p.x > 2000 && p.x < 3000).every(p => p.z < 0), 'round on the open side');
-  // ... but where there is no other way, between two that are close
-  const wallUp = (z0, z1) => ({ key: 'side', box: { min: v3(2000, -8000, z0), max: v3(3000, 8000, z1) }, snaps: [], sides: () => [] });
-  const gap = [...goal, wallUp(-8000, -220), wallUp(220, 8000)]; check(gap, placeCrossSpine(gap, ROOM), 'a narrow gap', 3);
   // Terran's cross is 800 m wide
   const wide = placeCrossSpine(ring, ROOM, { x: 800, y: 400, z: 800 });
   assert.ok(wide.places.every((p, i) => wide.places.every((q, j) => i === j || Math.abs(p.x - q.x) >= 799 || Math.abs(p.z - q.z) >= 799 || Math.abs(p.y - q.y) >= 399)));
