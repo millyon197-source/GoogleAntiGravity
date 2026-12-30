@@ -5,7 +5,7 @@ Interactive Three.js + Vite web app for loading and inspecting **X4: Foundations
 ## What it does
 
 - Parses station plan XML (`<plans><plan>...`) and loads modules in build order.
-- Renders station modules in 3D with even lighting from every side, camera presets, and selection.
+- Renders station modules in 3D with three-point lighting (key, fill and rim), shadows, camera presets, and selection.
 - Uses hashed asset lookup (`dae_hash_table.json`) to find module mesh files.
 - Attempts fast binary mesh loading (`.bin` + `.json`) and falls back to Collada (`.dae`).
 - Shows module/category stats, estimated bounding envelope, and estimated construction resources.

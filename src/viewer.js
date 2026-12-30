@@ -352,6 +352,8 @@ export class StationViewer {
     // The canvas always fills its container; onWindowResize matches the drawing buffer to it
     Object.assign(this.renderer.domElement.style, { display: 'block', width: '100%', height: '100%' });
     this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     
@@ -827,6 +829,7 @@ export class StationViewer {
       // ... and any module outside the plot turns red
       this.updateOutsidePlotFeedback();
     }
+    if (this.keyLight) this.fitKeyShadow();
     if (this.orientationHelper) this.placeOrientationHelper();
     if (this.composer && this.bloomEnabled !== false) {
       this.composer.render();
@@ -927,19 +930,61 @@ export class StationViewer {
   }
 
   /**
-   * Even light on the station from every side, without colour or shadows: ambient light, and one weak
-   * directional light from each of the eight corners round it, so that a face turned any way gets nearly the
-   * same and the shapes still show. The metal parts take only the directional ones, which glint less the
-   * more they are spread. (The modules' own lamps are apart from these.)
+   * Three-point lighting in white: a strong key light from the front left and above, which casts the shadows;
+   * a weaker fill light from the front right that softens them; and a rim light from behind that sets the
+   * outlines off. Ambient light keeps what none of them reaches from going black. (The modules' own lamps
+   * are apart from these.)
    */
   setupLighting() {
-    this.scene.add(new THREE.AmbientLight(0xffffff, 3.0));
-    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
-      const light = new THREE.DirectionalLight(0xffffff, 0.6);
-      light.position.set(x, y, z).multiplyScalar(100000);
-      this.scene.add(light);
-    }
+    this.scene.add(new THREE.AmbientLight(0xffffff, 1.0));
+    const from = (x, y, z, intensity) => {
+      const light = new THREE.DirectionalLight(0xffffff, intensity);
+      light.position.set(x, y, z).normalize().multiplyScalar(100000);
+      this.scene.add(light, light.target);
+      return light;
+    };
+    const key = this.keyLight = from(-0.9, 0.8, 0.8, 3.5);
+    from(1, 0.1, 0.6, 0.7);
+    from(0.3, 0.4, -1, 1.5);
+    key.castShadow = true;
+    key.shadow.mapSize.set(4096, 4096);
     this.scene.add(this.camera);
+  }
+
+  /**
+   * Fits the key light's shadow map round the modules as they stand, so that shadows are as sharp as it can
+   * make them and none is cut off. Cheap enough for every frame: does nothing while the modules stay put.
+   */
+  fitKeyShadow() {
+    const key = this.keyLight, modules = this.modulesGroup?.children;
+    if (!key || !modules?.length) return;
+    const toLight = key.position.clone().sub(key.target.position).normalize();
+    const turn = new THREE.Matrix4().lookAt(toLight, new THREE.Vector3(), key.up), back = turn.clone().invert();
+    const box = new THREE.Box3(), at = new THREE.Vector3();
+    for (const m of modules) {
+      const b = m.userData?.initialBounds, size = m.userData?.initialSize;
+      let radius = size ? size.length() / 2 : 500;
+      at.copy(m.position);
+      if (b?.min && b?.max) {
+        const lo = new THREE.Vector3().fromArray(b.min), hi = new THREE.Vector3().fromArray(b.max);
+        radius = hi.distanceTo(lo) / 2;
+        at.copy(lo.add(hi).multiplyScalar(0.5)).applyQuaternion(m.quaternion).add(m.position);
+      }
+      at.applyMatrix4(back);
+      box.expandByPoint(at.clone().addScalar(radius)).expandByPoint(at.clone().addScalar(-radius));
+    }
+    const fitted = [...box.min.toArray(), ...box.max.toArray()].map(Math.round).join();
+    if (this.keyShadowFitted === fitted) return;
+    this.keyShadowFitted = fitted;
+    const middle = box.getCenter(new THREE.Vector3()).applyMatrix4(turn), half = box.getSize(new THREE.Vector3()).multiplyScalar(0.5), camera = key.shadow.camera;
+    key.target.position.copy(middle);
+    key.position.copy(middle).addScaledVector(toLight, half.z + 100);
+    key.target.updateMatrixWorld();
+    key.updateMatrixWorld();
+    Object.assign(camera, { left: -half.x, right: half.x, bottom: -half.y, top: half.y, near: 1, far: 2 * half.z + 200 });
+    camera.updateProjectionMatrix();
+    // (a pixel and a half of the map off the surface, so that none shades itself)
+    key.shadow.normalBias = 1.5 * 2 * Math.max(half.x, half.y) / key.shadow.mapSize.x;
   }
 
 
