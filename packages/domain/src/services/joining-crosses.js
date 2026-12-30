@@ -36,15 +36,15 @@ const crossBox = (p, size) => ({ min: { x: p.x - size.x / 2, y: p.y - size.y / 2
 /**
  * The structure pieces to build for crosses: where two of them in line only pass on to each other and to
  * what is at the far end of each, one 800 m piece in their place, which has a connection point at either end
- * (_base_02 level, _vertical_02 upright). A cross stays one where a module is attached to it, where it has a
- * connection to any other side, where the next one is not exactly in line (a stepped arm), and where it is the odd one of a run.
+ * (_base_02 level, _vertical_02 upright); and for the odd one of such a run a 400 m one (_base_01, _vertical_01). A cross stays one where a module is attached to it, where it has a
+ * connection to any other side, and where the next one is not exactly in line (a stepped arm).
  * @param {Array<{ x, y, z }>} places the middles of the crosses
  * @param {Array<object>} modules placeJoiningCrosses', as they stand with the crosses; structure: one of the station's
  *   own structure modules, which a run may end at
  * @param {{ x, y, z }} [size] the cross's
- * @returns {Array<{ x, y, z, along?: 'x' | 'y' | 'z' }>} the middle of each piece; along: of an 800 m one, the way it lies
+ * @returns {Array<{ x, y, z, along?: 'x' | 'y' | 'z', length?: number }>} the middle of each piece; along: of one that is no cross, the way it lies; and its length
  */
-export function longPieces(places, modules, size = CROSS) {
+export function straightPieces(places, modules, size = CROSS) {
   const LONG = 800, cell = (p, d = [0, 0, 0]) => AXES.map((k, i) => Math.floor(p[k] / size[k]) + d[i]).join();
   const at = new Map(), around = [-1, 0, 1].flatMap(x => [-1, 0, 1].flatMap(y => [-1, 0, 1].map(z => [x, y, z])));
   places.forEach((p, i) => { const k = cell(p); if (!at.has(k)) at.set(k, []); at.get(k).push(i); });
@@ -92,8 +92,8 @@ export function longPieces(places, modules, size = CROSS) {
     for (let n = 0; n < run.length; n += each) {
       const of = run.slice(n, n + each);
       of.forEach(j => done.add(j));
-      if (of.length === each) out.push({ ...p, [k]: (places[of[0]][k] + places[of[each - 1]][k]) / 2, along: k });
-      else of.forEach(j => out.push({ ...places[j] }));
+      if (of.length === each) out.push({ ...p, [k]: (places[of[0]][k] + places[of[each - 1]][k]) / 2, along: k, length: LONG });
+      else of.forEach(j => out.push({ ...places[j], along: k, length: LONG / each }));
     }
   });
   return [...places.filter((_, i) => !done.has(i)).map(p => ({ ...p })), ...out];

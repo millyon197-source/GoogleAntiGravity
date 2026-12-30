@@ -98,7 +98,7 @@ import {
 } from './module-display-panel.js';
 import { PlotBounds } from '../packages/domain/src/value-objects/plot-bounds.js';
 import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
-import { crossAt, longPieces, placeCrossSpine, sideSpots, placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
+import { crossAt, straightPieces, placeCrossSpine, sideSpots, placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
 import { placeLayersBlock, splitByLayers } from '../packages/domain/src/services/layers-block.js';
 
 /**
@@ -1698,9 +1698,9 @@ export class StationViewer {
     }
     console.log(`[StationViewer] Adding ${found.places.length} ${macro}: ${found.parts} separate parts now ${found.left}`);
     this.structuresFound = found;
-    // (two crosses that nothing but the next ones are attached to: one 800 m piece of the same faction)
-    const pieces = longPieces(found.places, found.moves?.length ? read() : modules, size).map(({ along, ...p }) => (
-      along ? { ...p, macro: macro.replace('_cross_01', along === 'y' ? '_vertical_02' : '_base_02'), yaw: along === 'x' ? 90 : 0 } : p));
+    // (crosses that nothing but the next ones are attached to: 800 m pieces of the same faction for two, 400 m for one)
+    const pieces = straightPieces(found.places, found.moves?.length ? read() : modules, size).map(({ along, length, ...p }) => (
+      along ? { ...p, macro: macro.replace('_cross_01', `_${along === 'y' ? 'vertical' : 'base'}_${length === 800 ? '02' : '01'}`), yaw: along === 'x' ? 90 : 0 } : p));
     return this.addCrosses(pieces, macro).catch(err => console.error('[StationViewer] Adding crosses failed:', err));
   }
 
