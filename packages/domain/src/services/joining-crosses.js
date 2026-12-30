@@ -141,11 +141,22 @@ function cellsOn(at, room, size) {
   /** How many crosses it takes to each place (need), from those given, past what is shut. */
   const need = new Int32Array(count);
   // (rise: what one above or below another counts for)
-  const spreadPast = (shut, rise = 1) => (queue) => {
-    while (queue.length) {
-      const more = [];
-      for (let a = 0; a < queue.length; a++) for (let b = 0, c = queue[a]; b < 6; b++) { const q = c + steps[b], d = need[c] + (b === 2 || b === 3 ? rise : 1); if (need[q] > d && !shut[q]) { need[q] = d; more.push(q); } }
-      queue = more;
+  // (goals: places, marked, it is wanted for: no farther than well past the first of them)
+  const spreadPast = (shut, rise = 1) => (queue, goals) => {
+    let last = FAR;
+    // (by how many it takes, the fewest first, so that each place is gone through once)
+    const costs = [1, 1, rise, rise, 1, 1], levels = [];
+    for (const c of queue) (levels[need[c]] ||= []).push(c);
+    for (let l = 0; l < levels.length && l <= last; l++) {
+      const level = levels[l];
+      if (!level) continue;
+      for (let a = 0; a < level.length; a++) {
+        const c = level[a];
+        if (need[c] !== l) continue;
+        if (goals && last === FAR && goals[c]) last = l + 16;
+        for (let b = 0; b < 6; b++) { const q = c + steps[b], d = l + costs[b]; if (need[q] > d && !shut[q]) { need[q] = d; (levels[d] ||= []).push(q); } }
+      }
+      levels[l] = null;
     }
   };
   const close = () => { for (let k = 0; k < n.z; k++) for (let j = 0; j < n.y; j++) for (let i = 0; i < n.x; i += j % (n.y - 1) && k % (n.z - 1) ? n.x - 1 : 1) taken[id(i, j, k)] = -1; };
@@ -251,7 +262,8 @@ function joinOn(grid, given) {
  * off the middle counts as much as one of height missed), and goes no further than its last arms. It is
  * the only one.
  *
- * A part that is on no grid with it gets a fitted arm (fitArm): its crosses are each a little off the
+ * A part that is on no grid with it gets a square arm, on the spine's, and is moved to meet it exactly
+ * (squareUp): the only modules that are moved. One that cannot be gets a fitted arm (fitArm): its crosses are each a little off the
  * one before, so that the last is exactly on the connection point. It starts at the closest cross of the
  * spine or of any arm. Where no connection point of a part has room for a cross in front of it, the arm
  * ends flush against its hull instead (m.sides: a function that gives the hull's sides, { k, d, spot, at }).
@@ -266,9 +278,10 @@ function joinOn(grid, given) {
  * @param {{ min, max }} room
  * @param {{ x, y, z }} [size] the cross's
  * @param {number} [through] the index of the module it is to go through
- * @returns {{ places: Array<{ x, y, z }>, parts: number, left: number, spine: number, used: Array<number>, attached: number, fitted: number, hull: number, shift: number }}
+ * @returns {{ places: Array<{ x, y, z }>, parts: number, left: number, spine: number, used: Array<number>, attached: number, squared: number, moves: Array<{ i: number, by: { x, y, z } }>, fitted: number, hull: number, shift: number }}
  *   as placeJoiningCrosses', the spine's own first, from the middle outward; how many those are; which
- *   modules are part of the spine (by index); how many parts (or modules) are attached, and to how many of them the arm
+ *   modules are part of the spine (by index); how many parts (or modules) are attached, how many of them were moved to a square arm, and
+ *   which modules that moves, by how much; to how many of them the arm
  *   is a fitted one, and how many of those are flush against the hull; and the most that a cross of those is off the one before, along an axis (m)
  */
 export function placeCrossSpine(modules, room, size = CROSS, through = -1) {
@@ -283,11 +296,19 @@ export function placeCrossSpine(modules, room, size = CROSS, through = -1) {
     const r = spineOn(g, { modules, places: [], find, partOf: joined.find, room, size, middle, own, levels, least });
     if (r && r.attached >= least && (!best || r.attached > best.attached || (r.attached === best.attached && r.off < best.off))) best = r;
   }
-  best = best?.finish();
-  if (!best) return own ? placeCrossSpine(modules, room, size) : { places: [], parts, left: parts, spine: 0, used: [], attached: 0, fitted: 0, hull: 0, shift: 0 };
+  // (once more with those first that were left, if few: they may have been shut in by the others' arms)
+  const found = best;
+  best = found?.finish();
+  for (let first = [], tries = 0; tries < 2 && best?.missed.length && best.missed.length <= 8; tries++) {
+    first = [...best.missed.filter(p => !first.includes(p)), ...first];
+    const other = found.finish(first);
+    if (!other || other.missed.length >= best.missed.length) break;
+    best = other;
+  }
+  if (!best) return own ? placeCrossSpine(modules, room, size) : { places: [], parts, left: parts, spine: 0, used: [], attached: 0, fitted: 0, squared: 0, moves: [], hull: 0, shift: 0 };
   // (as joined here, where a cross may be a few metres off a connection point, not measured anew)
   for (const i of best.met) joined.parent[joined.find(i)] = joined.find(best.met[0]);
-  return { places: best.places, parts, left: joined.count(), spine: best.spine, used: best.used, attached: best.attached, fitted: best.fitted, hull: best.hull, shift: best.shift };
+  return { places: best.places, parts, left: joined.count(), spine: best.spine, used: best.used, attached: best.attached, fitted: best.fitted, squared: best.squared, moves: best.moves, hull: best.hull, shift: best.shift };
 }
 
 /** Where a cross meets a module exactly at a connection point; those that face into it are none. */
@@ -449,14 +470,20 @@ function spineOn(grid, given) {
     spread(arm);
   }
   const touched = () => new Set([...chosen].flatMap(c => [...(partsAt.get(c) || [])]));
+  const before = [...chosen];
   return { attached: touched().size, off: column.off, finish };
 
-  function finish() {
-    // The parts not on it yet, the nearest first: each a fitted arm from the closest of the spine and the
+  /** first: the parts to join before all others. */
+  function finish(first = []) {
+    chosen.clear();
+    for (const c of before) chosen.add(c);
+    // The parts not on it yet, first by square arms, on the spine's own grid: the part is moved to them
+    const { now: modules, squared, moves, hulls, squareJoints } = squareUp(first);
+    // Those that cannot be moved, the nearest first: each a fitted arm from the closest of the spine and the
     // arms there are by then. At one of its connection points; where none has room for a cross, flush
     // against its hull. Those that cannot be reached yet are tried again from the arms made since; and
     // where the arms took the last room beside some, all is done anew with those first (at most twice)
-    const on = touched(), done = new Set(modules.map((_, i) => i).filter(i => on.has(find(i)) || used.has(i)).map(partOf));
+    const on = touched(), done = new Set(modules.map((_, i) => i).filter(i => on.has(find(i)) || used.has(i) || squared.has(partOf(i))).map(partOf));
     const tree = [...chosen];
     const main = { cells: cellsOn(grid.at, room, size), tree, starts: start.filter(q => !chosen.has(q)) };
     const far = (p, q) => AXES.reduce((t, k) => t + Math.abs(p[k] - q[k]) / size[k] * (k === 'y' ? RISE : 1), 0);
@@ -480,8 +507,8 @@ function spineOn(grid, given) {
     const all = new Map();
     modules.forEach((m, i) => { const p = partOf(i); if (!done.has(p)) all.set(p, [...(all.get(p) || []), i]); });
     const reachAll = (first) => {
-      const rest = new Map(all), crosses = tree.map(middleOf), joints = new Map(), fitted = [], met = [];
-      let shift = 0, hull = 0;
+      const rest = new Map(all), crosses = tree.map(middleOf), joints = new Map(squareJoints), fitted = [], met = [];
+      let shift = 0, hull = hulls;
       const reach = (part, doors, flush) => {
         const begins = crosses.length ? crosses : main.starts.map(middleOf), away = (p) => Math.min(...begins.map(q => far(p, q)));
         let best = null;
@@ -544,7 +571,7 @@ function spineOn(grid, given) {
       if (!more.length) break;
       first = [...more, ...first];
     }
-    const { joints, fitted, met, shift, hull } = arms;
+    const { rest: missed, joints, fitted, met, shift, hull } = arms;
     // No loose ends: the spine stops at its last arms
     const loose = (c) => steps.filter(d => chosen.has(c + d)).length + (partsAt.get(c)?.size || 0) + (joints.get(c) || 0) < 2;
     for (let ends = [...chosen].filter(loose); ends.length;) {
@@ -553,12 +580,156 @@ function spineOn(grid, given) {
       ends = [...around].filter(c => chosen.has(c) && loose(c));
     }
     const reached = touched();
+    met.push(...squared.values());
     if (reached.size + met.length < 2 && !(used.size && met.length)) return null;
     const inSpine = (c) => { const [i, j, k] = cellOf(c); return i === column.i && k === column.k && j >= column.from && j <= column.to; };
     const spine = [...chosen].filter(inSpine).sort((a, b) => Math.abs(middleOf(a).y - middle.y) - Math.abs(middleOf(b).y - middle.y));
     return {
       places: [...[...spine, ...[...chosen].filter(c => !inSpine(c))].map(middleOf), ...fitted], spine: spine.length, used: [...used],
-      attached: reached.size + met.length, fitted: met.length, hull, shift, met: [...modules.map((_, i) => i).filter(i => reached.has(find(i)) || used.has(i)), ...met]
+      attached: reached.size + met.length, fitted: met.length - squared.size, squared: squared.size, moves, hull, shift, missed: [...missed.keys()], met: [...modules.map((_, i) => i).filter(i => reached.has(find(i)) || used.has(i)), ...met]
     };
+  }
+
+  /**
+   * Square arms: every cross on the spine's grid, to the parts that are off it, which are moved to meet
+   * them, each as one piece and the nearest first. The arm starts at the closest cross; of the places its
+   * connection points (or, where none will do, the sides of its hull) could be moved to, the one that
+   * takes the shortest arm and move. Never moved: a part with a module that is to stay (fixed), nor any
+   * into another module, a lane, a cross or the plot's wall, or deeper than it is already.
+   * And a part that is on the grid, but for a few metres, is moved by those.
+   * @returns now: the modules as they then stand; squared: a module of each part joined so, by part;
+   *   moves: how far each module is moved, by index; squareJoints: how many are joined at each place
+   */
+  function squareUp(first) {
+    const now = modules.map(m => ({ ...m })), squared = new Map(), moves = new Map(), squareJoints = new Map(), members = new Map();
+    modules.forEach((m, i) => { const p = partOf(i); if (!members.has(p)) members.set(p, []); members.get(p).push(i); });
+    let hulls = 0;
+    const by = (b, d) => ({ min: Object.fromEntries(AXES.map(k => [k, b.min[k] + d[k]])), max: Object.fromEntries(AXES.map(k => [k, b.max[k] + d[k]])) });
+    const deep = ({ min: a, max: b }, { min: c, max: d }) => Math.min(Math.min(b.x, d.x) - Math.max(a.x, c.x), Math.min(b.y, d.y) - Math.max(a.y, c.y), Math.min(b.z, d.z) - Math.max(a.z, c.z));
+    const lanesOf = (m) => m.lanes || [];
+    /** The modules and crosses that a part could be moved into, by up to a cross and a half and a bit. */
+    const aroundPart = (part) => {
+      const own = members.get(part), mine = new Set(own);
+      const wide = own.flatMap(i => [now[i].box, ...lanesOf(now[i])]).map(b => ({ min: Object.fromEntries(AXES.map(k => [k, b.min[k] - 1.6 * size[k]])), max: Object.fromEntries(AXES.map(k => [k, b.max[k] + 1.6 * size[k]])) }));
+      const near = (b) => wide.some(w => deep(w, b) > 0);
+      return { mods: now.filter((o, j) => !mine.has(j) && (near(o.box) || lanesOf(o).some(near))), crosses: [...chosen].map(c => crossBox(middleOf(c), size)).filter(near) };
+    };
+    /** Whether a part can be moved by d: into nothing it is not in as deep already. */
+    const canMove = (part, d, { mods, crosses } = aroundPart(part)) => {
+      const own = members.get(part);
+      if (own.some(i => now[i].fixed)) return false;
+      return own.every(i => {
+        const m = now[i], b = by(m.box, d), lanes = lanesOf(m).map(l => by(l, d));
+        if (AXES.some(k => b.min[k] < Math.min(room.min[k], m.box.min[k]) - 1 || b.max[k] > Math.max(room.max[k], m.box.max[k]) + 1)) return false;
+        const worse = (moved, was, o, slack) => { const q = deep(moved, o); return q > slack && q > deep(was, o) + 0.5; };
+        if (mods.some(o => worse(b, m.box, o.box, SLACK) || lanesOf(o).some(l => worse(b, m.box, l, 0.5)) || lanes.some((l, n) => worse(l, lanesOf(m)[n], o.box, 0.5)))) return false;
+        for (const q of crosses) { if (deep(b, q) > SLACK || lanes.some(l => deep(l, q) > 0.5)) return false; }
+        return true;
+      });
+    };
+    const move = (part, d) => {
+      if (AXES.every(k => Math.abs(d[k]) < 0.01)) return;
+      for (const i of members.get(part)) {
+        const m = now[i];
+        now[i] = { ...m, box: by(m.box, d), lanes: lanesOf(m).map(l => by(l, d)), snaps: (m.snaps || []).map(q => ({ ...q, position: Object.fromEntries(AXES.map(k => [k, q.position[k] + d[k]])) })) };
+        moves.set(i, d);
+      }
+    };
+    const on = touched(), attachedParts = new Set(modules.map((_, i) => i).filter(i => on.has(find(i)) || used.has(i)).map(partOf));
+    const kept = new Set([...used].map(partOf));
+    // Those a few metres off
+    if (members.size > 1) for (const part of attachedParts) {
+      if (kept.has(part)) continue;
+      const own = new Set(members.get(part)), off = [];
+      for (const { i, c } of grid.doors) {
+        if (!own.has(i) || offGrid(c, grid.at, size) >= NEAR) continue;
+        const cell = id(...AXES.map(k => Math.round((c[k] - lo[k]) / size[k])));
+        if (chosen.has(cell)) { const p = middleOf(cell); off.push(Object.fromEntries(AXES.map(k => [k, p[k] - c[k]]))); }
+      }
+      if (off.length && off.every(d => AXES.every(k => Math.abs(d[k] - off[0][k]) < 0.5)) && canMove(part, off[0])) move(part, off[0]);
+    }
+    // Those off the grid
+    const cells = cellsOn(grid.at, room, size), { taken, fill, close, need, spreadPast } = cells;
+    const starts = start.filter(q => !chosen.has(q));
+    /** How far each place is from the closest cross, past all modules but those of the part, which are where d puts them, if given. */
+    const marked = new Uint8Array(cells.count);
+    const look = (part, goals, d, goal) => {
+      const mine = new Set(members.get(part));
+      taken.fill(0);
+      now.forEach((m, i) => {
+        if (mine.has(i) && !d) return;
+        fill(d && mine.has(i) ? by(m.box, d) : m.box, SLACK, 1);
+        for (const l of lanesOf(m)) fill(d && mine.has(i) ? by(l, d) : l, 0, 1);
+      });
+      close();
+      if (goal !== undefined) taken[goal] = 0;
+      need.fill(FAR);
+      const from = [...chosen];
+      for (const c of chosen) need[c] = 0;
+      for (const c of starts) if (!taken[c] && need[c] > 1) { need[c] = 1; from.push(c); }
+      for (const g of goals) marked[g] = 1;
+      spreadPast(taken, RISE)(from, marked);
+      for (const g of goals) marked[g] = 0;
+    };
+    const wayTo = (goal) => {
+      const way = [];
+      for (let c = goal, step = 0; need[c] > 0;) {
+        way.unshift(c);
+        const q = cells.wayBack(c, step, RISE);
+        if (q === undefined) break;
+        step = q - c; c = q;
+      }
+      return way;
+    };
+    const join = (part) => {
+      const own = members.get(part);
+      if (own.some(i => now[i].fixed)) return false;
+      const round = aroundPart(part);
+      for (const flush of [false, true]) {
+        const ways = [];
+        for (const i of own) for (const c of (flush ? sidesOf : doorsTo)(now[i], size)) {
+          const ends = AXES.map(k => { const near = Math.round((c[k] - lo[k]) / size[k]); return [near - 1, near, near + 1]; });
+          for (const x of ends[0]) for (const y of ends[1]) for (const z of ends[2]) {
+            if (x < 1 || y < 1 || z < 1 || x > n.x - 2 || y > n.y - 2 || z > n.z - 2) continue;
+            const goal = id(x, y, z);
+            const p = middleOf(goal), d = Object.fromEntries(AXES.map(k => [k, p[k] - c[k]]));
+            ways.push({ i, goal, d, by: Math.hypot(d.x, d.y, d.z) / 50 });
+          }
+        }
+        if (!ways.length) continue;
+        const goals = ways.map(w => w.goal);
+        look(part, goals);
+        const tries = ways.filter(w => need[w.goal] < FAR).map(w => ({ ...w, cost: need[w.goal] + w.by }));
+        let looks = 0;
+        for (const { i, goal, d } of tries.sort((a, b) => a.cost - b.cost).slice(0, 200)) {
+          if (!canMove(part, d, round)) continue;
+          // (the last cross may reach into the box of the module it is at, which can be past its connection point)
+          const meets = (way) => way.some(c => { const q = crossBox(middleOf(c), size); return own.some(j => (c !== goal || j !== i) && (deep(by(now[j].box, d), q) > SLACK || lanesOf(now[j]).some(l => deep(by(l, d), q) > 0.5))) || (c === goal && lanesOf(now[i]).some(l => deep(by(l, d), q) > 0.5)); });
+          let way = wayTo(goal);
+          if (need[goal] && meets(way)) {
+            if (looks++ >= 3) break;
+            look(part, [goal], d, goal);
+            way = need[goal] < FAR ? wayTo(goal) : null;
+            const bad = !way || meets(way);
+            if (bad) { look(part, goals); continue; }
+          }
+          for (const c of way) chosen.add(c);
+          squareJoints.set(goal, (squareJoints.get(goal) || 0) + 1);
+          move(part, d);
+          squared.set(part, i);
+          if (flush) hulls++;
+          return true;
+        }
+      }
+      return false;
+    };
+    const far = (m) => { const p = Object.fromEntries(AXES.map(k => [k, (m.box.min[k] + m.box.max[k]) / 2])); return Math.min(...[...chosen, ...starts].map(c => { const q = middleOf(c); return AXES.reduce((t, k) => t + Math.abs(p[k] - q[k]) / size[k] * (k === 'y' ? RISE : 1), 0); })); };
+    const rest = new Set([...members.keys()].filter(p => !attachedParts.has(p)));
+    for (const part of first) if (rest.has(part) && join(part)) rest.delete(part);
+    for (let again = true; again && rest.size;) {
+      again = false;
+      for (const { part } of [...rest].map(part => ({ part, d: Math.min(...members.get(part).map(i => far(now[i]))) })).sort((a, b) => a.d - b.d)) if (join(part)) { rest.delete(part); again = true; }
+    }
+    return { now, squared, moves: [...moves].map(([i, d]) => ({ i, by: d })), hulls, squareJoints };
   }
 }

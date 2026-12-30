@@ -99,7 +99,7 @@ export function lookupModuleBounds(macroKey) {
           index: entry.index,
           hash: entry.hash,
           boundingBox: {
-            size: entry.boundingBox.size,
+            size: habitatSizeOnGrid(entry.key, entry.boundingBox.size),
             get min() {
               const [w, h, d] = this.size;
               return [Number((-w / 2).toFixed(2)), Number((-h / 2).toFixed(2)), Number((-d / 2).toFixed(2))];
@@ -115,6 +115,18 @@ export function lookupModuleBounds(macroKey) {
   }
 
   return null;
+}
+
+/**
+ * A habitat's size as it counts: one that is about 415 m from side to side (hab_arg_l_01) is taken as
+ * 400 m that way, a cross's width, so that habitats stand side by side on the crosses' grid.
+ * @param {string} macro
+ * @param {Array<number>} size [x, y, z] in the module's own axes
+ * @returns {Array<number>} the same array where nothing changes
+ */
+export function habitatSizeOnGrid(macro, size) {
+  const trimmed = (v, axis) => axis !== 1 && Math.abs(v - 415) <= 3;
+  return /^hab_/i.test(macro || '') && size.some(trimmed) ? size.map((v, axis) => (trimmed(v, axis) ? 400 : v)) : size;
 }
 
 /**
