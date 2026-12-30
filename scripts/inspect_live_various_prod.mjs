@@ -9,7 +9,7 @@ import puppeteer from 'puppeteer';
   const page = await browser.newPage();
   await page.setViewport({ width: 1600, height: 900 });
 
-  await page.goto('http://localhost:3000/', { waitUntil: 'networkidle0' });
+  await page.goto('http://localhost:3001/', { waitUntil: 'networkidle0' });
 
   // Wait until initial loading is done
   await page.waitForFunction(() => {

@@ -12,7 +12,7 @@ import puppeteer from 'puppeteer';
   page.on('console', msg => console.log('BROWSER CONSOLE:', msg.text()));
   page.on('pageerror', err => console.log('BROWSER ERROR:', err.message));
 
-  await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+  await page.goto('http://localhost:3001/', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.viewer && !window.viewer.isLoading);
 
   // Upload Various prod.xml

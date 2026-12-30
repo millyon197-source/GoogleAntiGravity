@@ -480,7 +480,7 @@ console.log('    ✓ Verified visible UI controls in index.html for floating pil
 // 7. Render 3D Viewer Output and Generate Screenshot PNG
 console.log('  [7] Generating 3D visualizer output PNG with billboard displays & holographic backing...');
 let server = null;
-let serverUrl = 'http://localhost:3000';
+let serverUrl = 'http://localhost:3001';
 try {
   const resp = await fetch(serverUrl, { method: 'HEAD', signal: AbortSignal.timeout(1000) });
   if (!resp.ok) throw new Error('Not responding');

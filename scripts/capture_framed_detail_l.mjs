@@ -9,7 +9,7 @@ import puppeteer from 'puppeteer';
   const page = await browser.newPage();
   await page.setViewport({ width: 1920, height: 1080 });
 
-  await page.goto('http://localhost:3000/', { waitUntil: 'networkidle0' });
+  await page.goto('http://localhost:3001/', { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => window.viewer && !window.viewer.isLoading);
 
   // Upload Various prod.xml

@@ -11,7 +11,7 @@ import puppeteer from 'puppeteer';
 
   page.on('console', msg => console.log('PAGE:', msg.text()));
 
-  await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+  await page.goto('http://localhost:3001/', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.viewer && !window.viewer.isLoading);
 
   const filePath = 'C:/Users/Zeus/OneDrive/Documents/Egosoft/X4/47624366/constructionplan/Various prod.xml';

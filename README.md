@@ -24,7 +24,7 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite (typically `http://localhost:5173`).
+Open the local URL printed by Vite (`http://localhost:3001`, or the next free port).
 
 ## Build for production
 

@@ -14,4 +14,4 @@ This repository includes an implementation of a Node.js, Three.js browser based 
 
 Once the required packages are installed and verified, from the project directory run "npm run build" followed by "npm run dev"
 
-The codebase when running will load a browser path printed by Vite (typically "localhost:5173"). See [Installation.md](Installation.md) for the full environment setup.
+The codebase when running will load a browser path printed by Vite ("localhost:3001", or the next free port). See [Installation.md](Installation.md) for the full environment setup.

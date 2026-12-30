@@ -9,7 +9,7 @@ import puppeteer from 'puppeteer';
   const page = await browser.newPage();
   await page.setViewport({ width: 1920, height: 1080 });
 
-  await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+  await page.goto('http://localhost:3001/', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.viewer && !window.viewer.isLoading);
 
   const filePath = 'C:/Users/Zeus/OneDrive/Documents/Egosoft/X4/47624366/constructionplan/Various prod.xml';

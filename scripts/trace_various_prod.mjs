@@ -11,7 +11,7 @@ import puppeteer from 'puppeteer';
 
   page.on('console', msg => console.log('BROWSER LOG:', msg.text()));
 
-  await page.goto('http://localhost:3000/', { waitUntil: 'networkidle0' });
+  await page.goto('http://localhost:3001/', { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => window.viewer && !window.viewer.isLoading);
 
   // Upload Various prod.xml

@@ -94,7 +94,7 @@ To launch the interactive application in development mode:
 npm run dev
 ```
 
-- Vite will boot the local server (default configured port is **`http://localhost:3000`** or **`http://localhost:5173`**).
+- Vite will boot the local server (default configured port is **`http://localhost:3001`**).
 - Vite will automatically open your default browser.
 - Changes made to files in `src/`, HTML, or CSS will immediately hot-reload in the browser without dropping WebGL state.
 
@@ -181,8 +181,8 @@ npm test # or: npm test -- planar_paranid  (runs only matching suites)
 
 ## 5. Troubleshooting
 
-### Issue: `Port 3000 is in use`
-Vite will automatically try the next available port (e.g. `3001`, `5173`). If you want to specify a custom port:
+### Issue: `Port 3001 is in use`
+Vite will automatically try the next available port (e.g. `3002`). If you want to specify a custom port:
 ```powershell
 npx vite --port 8080
 ```
