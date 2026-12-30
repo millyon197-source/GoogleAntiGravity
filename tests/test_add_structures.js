@@ -9,9 +9,12 @@ const cube = (p, h = 300, more = {}) => ({
   snaps: K.flatMap(k => [-1, 1].map(s => ({ position: { ...p, [k]: p[k] + h * s }, normal: { ...v3(0, 0, 0), [k]: s } }))), ...more
 });
 const ROOM = { min: v3(-8000, -8000, -8000), max: v3(8000, 8000, 8000) };
-const same = (a, b) => K.every(k => Math.abs(a[k] - b[k]) < 10);
+const same = (a, b, off = 10) => K.every(k => Math.abs(a[k] - b[k]) < off);
 const over = (a, b, slack) => K.every(k => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > slack);
-const meet = (a, b) => a.snaps.some(s => b.snaps.some(t => same(s.position, t.position) && K.reduce((n, k) => n + s.normal[k] * t.normal[k], 0) < -0.9));
+// (crosses of a fitted arm, step: each up to that much off the next; exact at the module as any)
+// (and flush: a cross against the hull of a module that has no room for one at its connection points)
+const against = (a, b) => K.some(k => (Math.abs(a.box.max[k] - b.box.min[k]) < 10 || Math.abs(b.box.max[k] - a.box.min[k]) < 10) && K.every(q => q === k || Math.min(a.box.max[q], b.box.max[q]) - Math.max(a.box.min[q], b.box.min[q]) > 50));
+const meet = (a, b) => (a.flush && b.step === undefined && against(a, b)) || (b.flush && a.step === undefined && against(a, b)) || a.snaps.some(s => b.snaps.some(t => same(s.position, t.position, a.step !== undefined && b.step !== undefined ? 10 + Math.max(a.step, b.step) : 10) && K.reduce((n, k) => n + s.normal[k] * t.normal[k], 0) < -0.9));
 /** The things joined to each other, as a number for each. */
 const groups = (all) => {
   const g = all.map(() => -1);
@@ -30,10 +33,11 @@ function attached(mods, crosses, what) {
 }
 /** Clear of all, in the room, attached; and how many separate parts are left. */
 function check(mods, r, what, left) {
-  const before = JSON.stringify(mods), C = r.places.map(p => cube(p, 200));
+  const before = JSON.stringify(mods), on = (p) => K.every(k => Math.abs((p[k] - r.places[0][k]) / 400 - Math.round((p[k] - r.places[0][k]) / 400)) < 1e-6);
+  const C = r.places.map(p => cube(p, 200, { step: on(p) ? 0 : r.shift || 0, flush: r.hull > 0 }));
   C.forEach((c, i) => {
     for (const m of mods) { assert.ok(!over(c.box, m.box, 9), `${what}: clear of the modules`); for (const l of m.lanes || []) assert.ok(!over(c.box, l, 0.5), `${what}: out of the lanes`); }
-    for (const d of C.slice(i + 1)) assert.ok(!over(c.box, d.box, 1), `${what}: clear of each other`);
+    for (const d of C.slice(i + 1)) assert.ok(!over(c.box, d.box, 1 + Math.max(c.step, d.step)), `${what}: clear of each other`);
     assert.ok(K.every(k => c.box.min[k] >= ROOM.min[k] - 1 && c.box.max[k] <= ROOM.max[k] + 1), `${what}: in the plot`);
   });
   assert.strictEqual(attached(mods, C, what), r.left, `${what}: the parts left`);
@@ -106,22 +110,35 @@ function check(mods, r, what, left) {
   check(lone, g, 'through the one', 1);
   assert.ok(g.used.includes(12) && g.places.slice(0, g.spine).every(p => p.x === -2800 && p.z === 1200) && g.spine >= 10, 'the spine is in its column');
   const pressed = [...ring, own(v3(-2800, 600, 1200)), cube(v3(-2800, 1000, 1200), 200, { snaps: [] }), cube(v3(-2800, 200, 1200), 200, { snaps: [] })];
-  const h = placeCrossSpine(pressed, ROOM, undefined, 12); check(pressed, h, 'shut in above and below', 3); assert.deepStrictEqual([h.used, h.spine], [[12], 0]);
-  // (on a grid with nothing else: as if it were not there)
-  const alone = [...ring, own(v3(-2670, 530, 1290))]; assert.deepStrictEqual(placeCrossSpine(alone, ROOM, undefined, 12), placeCrossSpine(alone, ROOM));
-  // One spine: what does not line up with it gets no other
+  const h = placeCrossSpine(pressed, ROOM, undefined, 12); assert.strictEqual(h.hull, 2); check(pressed, h, 'shut in above and below', 1); assert.deepStrictEqual([h.used, h.spine], [[12], 0]);
+  // (on a grid with nothing else: all its arms are fitted)
+  const alone = [...ring, own(v3(-2670, 530, 1290))]; const al = placeCrossSpine(alone, ROOM, undefined, 12);
+  check(alone, al, 'the one on a grid of its own', 1); assert.ok(al.used.includes(12) && al.places.slice(0, al.spine).every(p => p.x === -2670 && p.z === 1290));
+  // What does not line up with the one spine gets a fitted arm: exact at the module, small steps between crosses
   const offLine = [...ring, ...[0, 1, 2].map(i => cube(v3(3130, i * 1200 - 1200, 50), 200))], f = placeCrossSpine(offLine, ROOM);
-  check(offLine, f, 'some out of line', 4); assert.strictEqual(f.attached, 12);
+  check(offLine, f, 'some out of line', 1);
+  assert.deepStrictEqual([f.attached, f.fitted], [15, 3]); assert.ok(f.shift > 0 && f.shift <= 100, `steps of ${f.shift} m`);
+  assert.ok(f.places.slice(0, f.spine).every(p => p.x === f.places[0].x && p.z === f.places[0].z), 'the column stays straight');
+  // Many, each with its own offset, and one between them without connection points
+  const strewn = [];
+  for (let i = 0; i < 30; i++) strewn.push(cube(v3((i * 7 % 9 - 4) * 1600 + i * 37 % 390, (i * 5 % 7 - 3) * 1900 + i * 53 % 390, (i % 5 - 2) * 2400 + i * 71 % 390)));
+  strewn[7].snaps = []; const all = placeCrossSpine(strewn, ROOM);
+  check(strewn, all, 'each on a grid of its own', 1); assert.deepStrictEqual([all.attached, all.hull], [30, 1]);
+  // Arms go on from the closest arm: a far row off the grid takes one arm out to it, not one each
+  const farRow = [...ring, ...[0, 1, 2, 3].flatMap(i => [-1, 1].map(s => cube(v3(s * (5130 + i * 90), 90, s * (i * 900 - 1300)), 200)))], fr = placeCrossSpine(farRow, ROOM);
+  check(farRow, fr, 'a far row', 1); const extra = fr.places.length - placeCrossSpine(ring, ROOM).places.length; assert.ok(extra < 8 * 9, `${extra} more crosses for eight, each thirteen from the ring`);
+  // One in a lane all round it cannot be reached: it is counted as left
+  const walled = [...ring, cube(v3(5030, 40, 70), 200, { lanes: [{ min: v3(4000, -1500, -1500), max: v3(6500, 1500, 1500) }] })];
+  check(walled, placeCrossSpine(walled, ROOM), 'one that is shut in', 2);
   // All in one piece already: the spine is built all the same, to modules
   const row = Array.from({ length: 5 }, (_, i) => cube(v3(i * 400 - 800, 0, 0), 200)), one = placeCrossSpine(row, ROOM);
   assert.ok(one.spine >= 1 && one.attached >= 2 && one.parts === 1);
   // Modules a few metres off each other still share the spine
   const drift = ring.map((m, i) => cube(v3((m.box.min.x + m.box.max.x) / 2 + i % 3 * 3, (m.box.min.y + m.box.max.y) / 2 + i % 2 * 4, (m.box.min.z + m.box.max.z) / 2), 200));
   assert.strictEqual(placeCrossSpine(drift, ROOM).attached, 12);
-  // Two groups that no spine can be shared by: it is built in the bigger one
+  // Two groups on grids of their own: the spine is on the bigger one's, with a fitted arm to the other
   const groups2 = [...row, cube(v3(130, 2070, 50), 200)], main = placeCrossSpine(groups2, ROOM);
-  assert.ok(main.spine >= 1 && main.attached >= 2); assert.deepStrictEqual([main.parts, main.left], [2, 2]);
-  assert.ok(main.places.every(p => p.z % 400 === 0), 'and only there');
+  assert.ok(main.spine >= 1 && main.attached >= 2); assert.deepStrictEqual([main.parts, main.left, main.fitted], [2, 1, 1]);
   // Terran's cross is 800 m wide
   const wide = placeCrossSpine(ring, ROOM, { x: 800, y: 400, z: 800 });
   assert.ok(wide.places.every((p, i) => wide.places.every((q, j) => i === j || Math.abs(p.x - q.x) >= 799 || Math.abs(p.z - q.z) >= 799 || Math.abs(p.y - q.y) >= 399)));
@@ -171,7 +188,8 @@ const done = async () => { for (let i = 0; i < 200 && (i < 3 || v.addingCrosses)
 const sound = (what) => {
   const added = v.addedCrosses();
   if (/alone/.test(what)) assert.ok(added.length > 0, `${what}: crosses added`);
-  attached(own.map(asBox), added.map(asBox), what);
+  const s = v.structuresFound, step = s?.spine ? { step: s.shift, flush: s.hull > 0 } : {};
+  attached(own.map(asBox), added.map(m => ({ ...asBox(m), ...step })), what);
   assert.strictEqual(v.modulesGroup.children.length, own.length + added.length);
   assert.strictEqual(v.currentPlan.modules.length, own.length + added.length, `${what}: in the plan too`);
   assert.strictEqual(new Set(v.currentPlan.modules.map(m => m.index)).size, v.currentPlan.modules.length);

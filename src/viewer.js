@@ -97,7 +97,7 @@ import {
 } from './module-display-panel.js';
 import { PlotBounds } from '../packages/domain/src/value-objects/plot-bounds.js';
 import { detectStationPatterns, placeStationPattern } from '../packages/domain/src/services/station-pattern.js';
-import { crossAt, placeCrossSpine, placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
+import { crossAt, placeCrossSpine, sideSpots, placeJoiningCrosses } from '../packages/domain/src/services/joining-crosses.js';
 import { placeLayersBlock, splitByLayers } from '../packages/domain/src/services/layers-block.js';
 
 /**
@@ -1531,10 +1531,51 @@ export class StationViewer {
   }
 
   /**
+   * Where a cross of this size would first touch a module's hull, coming from each spot round it
+   * (sideSpots): measured on its triangles, as the box may reach past the hull there. Kept by the kind
+   * of module and the way it is turned.
+   */
+  moduleHullSides(m, size) {
+    const box = this.getModuleWorldBoundingBox(m), axes = ['x', 'y', 'z'], DEEP = 150;
+    const spots = sideSpots(box), kept = (this.hullDepths ||= new Map());
+    const key = [m.userData?.macro, size.x, size.y, size.z, ...m.quaternion.toArray().map(x => Math.round(x * 100) + 0)].join();
+    let depths = m.userData?.macro ? kept.get(key) : null;
+    if (!depths) {
+      depths = new Float32Array(spots.length).fill(Infinity);
+      m.updateMatrixWorld(true);
+      const lo = box.min.toArray(), hi = box.max.toArray(), size3 = axes.map(k => size[k]), at = spots.map(q => axes.map(k => q.spot[k]));
+      const sides = [0, 1, 2].flatMap(k => [-1, 1].map(d => ({ k, d, a: (k + 1) % 3, b: (k + 2) % 3, of: spots.map((q, n) => (axes[k] === q.k && q.d === d ? n : -1)).filter(n => n >= 0) })));
+      const p = [0, 1, 2].map(() => new THREE.Vector3()), c = p.map(() => [0, 0, 0]);
+      const measure = (o) => {
+        const pos = o.geometry.attributes.position, index = o.geometry.index, count = index ? index.count : pos.count;
+        for (let t = 0; t + 2 < count; t += 3) {
+          for (let v = 0; v < 3; v++) p[v].fromBufferAttribute(pos, index ? index.getX(t + v) : t + v).applyMatrix4(o.matrixWorld).toArray(c[v]);
+          for (const { k, d, a, b, of } of sides) {
+            const inward = (v) => (d > 0 ? hi[k] - c[v][k] : c[v][k] - lo[k]), near = Math.min(inward(0), inward(1), inward(2));
+            if (near > DEEP) continue;
+            const a0 = Math.min(c[0][a], c[1][a], c[2][a]), a1 = Math.max(c[0][a], c[1][a], c[2][a]), b0 = Math.min(c[0][b], c[1][b], c[2][b]), b1 = Math.max(c[0][b], c[1][b], c[2][b]);
+            for (const n of of) {
+              if (near < depths[n] && a1 > at[n][a] - size3[a] * 0.45 && a0 < at[n][a] + size3[a] * 0.45 && b1 > at[n][b] - size3[b] * 0.45 && b0 < at[n][b] + size3[b] * 0.45) depths[n] = near;
+            }
+          }
+        }
+      };
+      (function walk(o) {
+        if (o !== m && (o.visible === false || o.name === 'module_snaps_group' || o.userData?.isSnapPoint)) return;
+        if (o.isMesh && o.geometry?.attributes?.position) measure(o);
+        o.children.forEach(walk);
+      })(m);
+      if (m.userData?.macro) kept.set(key, depths);
+    }
+    // (none there, or so deep that the cross would be inside the module: no place for one)
+    return spots.flatMap(({ k, d, spot }, n) => (depths[n] <= DEEP ? [{ k, d, spot, at: d > 0 ? box.max[k] - Math.max(0, depths[n]) : box.min[k] + Math.max(0, depths[n]) }] : []));
+  }
+
+  /**
    * Cross Spine: one upright spine of new crosses (crossToAdd) through the station's middle, with the
    * structure modules that already stand in line with it as part of it, and arms from it to the modules
-   * (placeCrossSpine). A station with exactly one cross (_cross_01) of its own has it in that one's column. Add Structures: the fewest crosses that join the modules (placeJoiningCrosses),
-   * after a Cross Spine those that it could not reach. Both take the modules as they stand: none is
+   * (placeCrossSpine). A station with exactly one cross (_cross_01) of its own has it in that one's column.
+   * Add Structures: the fewest crosses that join the modules (placeJoiningCrosses), after a Cross Spine those that it could not reach. Both take the modules as they stand: none is
    * moved or turned, and no cross is added that is not part of a chain between two separate modules.
    * The crosses stay in the plot and out of every docking lane.
    */
@@ -1552,11 +1593,12 @@ export class StationViewer {
         structure: /^struct_/i.test(m.userData?.macro || ''),
         box: this.getModuleWorldBoundingBox(m),
         snaps: dots.map(d => ({ position: d.getWorldPosition(new THREE.Vector3()), normal: this.getSnapWorldNormal(m, d) })),
+        sides: (size) => this.moduleHullSides(m, size),
         lanes: isPierModule(m) ? (getPierClampTunnelShapes(m, pb, this) || []).flatMap(t => t.pieces) : []
       };
     });
     const found = wants(CROSS_SPINE) ? placeCrossSpine(modules, room, size, modules.findIndex(m => m.key === only)) : placeJoiningCrosses(modules, room, size);
-    if (wants(CROSS_SPINE)) console.log(`[StationViewer] Cross Spine: ${found.spine} new crosses and ${found.used.length} structure modules of the station's in the spine, ${found.attached} modules or parts attached`);
+    if (wants(CROSS_SPINE)) console.log(`[StationViewer] Cross Spine: ${found.spine} new crosses and ${found.used.length} structure modules of the station's in the spine, ${found.attached} modules or parts attached, ${found.fitted} of them by fitted arms (${found.hull} flush against the hull; steps up to ${Math.round(found.shift)} m)`);
     if (wants(CROSS_SPINE) && wants(ADD_STRUCTURES)) {
       const rest = placeJoiningCrosses([...modules, ...found.places.map(p => crossAt(p, size))], room, size);
       Object.assign(found, { places: [...found.places, ...rest.places], left: rest.left });
